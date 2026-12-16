@@ -1,0 +1,27 @@
+# Copy to terraform.tfvars (git-ignored) and adjust.
+# NEVER put AWS access keys or the YouTube API key in this file.
+
+aws_region  = "ap-south-1"
+environment = "dev"
+
+# Optional: use a named CLI profile instead of env vars
+# aws_profile = "yt-pipeline"
+
+# Optional guard rail: Terraform refuses to touch any other account
+# allowed_account_ids = ["123456789012"]
+
+# Optional: receive SNS alerts by e-mail (confirm the subscription e-mail AWS sends)
+# alert_email = "you@example.com"
+
+# Regions processed by Bronze -> Silver (Kaggle backfill for these is UTF-8 clean)
+processing_regions = ["ca", "gb", "us", "in"]
+
+# Regions pulled live from the YouTube API (only if an API key is stored)
+youtube_regions = ["US", "GB", "CA", "IN"]
+
+# Run automatically every 6 hours (off by default to control cost)
+enable_schedule = false
+
+# AWS SDK for pandas layer: pick the ARN for your region from
+# https://aws-sdk-pandas.readthedocs.io/en/stable/layers.html
+# aws_sdk_pandas_layer_arn = "arn:aws:lambda:ap-south-1:336392948345:layer:AWSSDKPandas-Python312:16"

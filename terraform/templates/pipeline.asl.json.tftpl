@@ -1,0 +1,208 @@
+{
+  "Comment": "YouTube trending data pipeline: ingest -> bronze -> silver -> DQ gate -> gold",
+  "StartAt": "IngestFromYouTubeAPI",
+  "States": {
+    "IngestFromYouTubeAPI": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ingestion_lambda_arn}",
+        "Payload": {
+          "triggered_by": "step_functions",
+          "execution_id.$": "$$.Execution.Id"
+        }
+      },
+      "ResultSelector": { "Payload.$": "$.Payload" },
+      "ResultPath": "$.ingestion_result",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 30,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyIngestionFailure" }
+      ],
+      "Next": "WaitForS3Consistency"
+    },
+
+    "WaitForS3Consistency": {
+      "Type": "Wait",
+      "Seconds": 10,
+      "Next": "ProcessInParallel"
+    },
+
+    "ProcessInParallel": {
+      "Type": "Parallel",
+      "Comment": "Reference data (Lambda) and statistics (Glue) Bronze->Silver run side by side",
+      "Branches": [
+        {
+          "StartAt": "TransformReferenceData",
+          "States": {
+            "TransformReferenceData": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${json_to_parquet_lambda_arn}",
+                "Payload": {
+                  "triggered_by": "step_functions",
+                  "mode": "latest_per_region"
+                }
+              },
+              "ResultSelector": { "Payload.$": "$.Payload" },
+              "Retry": [
+                { "ErrorEquals": ["States.ALL"], "IntervalSeconds": 15, "MaxAttempts": 2, "BackoffRate": 2 }
+              ],
+              "Next": "CheckReferenceResult"
+            },
+            "CheckReferenceResult": {
+              "Type": "Choice",
+              "Choices": [
+                { "Variable": "$.Payload.error_count", "NumericGreaterThan": 0, "Next": "ReferenceTransformFailed" }
+              ],
+              "Default": "ReferenceDone"
+            },
+            "ReferenceTransformFailed": {
+              "Type": "Fail",
+              "Error": "ReferenceTransformError",
+              "Cause": "json_to_parquet reported one or more failed files"
+            },
+            "ReferenceDone": { "Type": "Succeed" }
+          }
+        },
+        {
+          "StartAt": "RunBronzeToSilverGlueJob",
+          "States": {
+            "RunBronzeToSilverGlueJob": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::glue:startJobRun.sync",
+              "Parameters": { "JobName": "${bronze_to_silver_job}" },
+              "ResultSelector": { "JobRunId.$": "$.Id", "JobRunState.$": "$.JobRunState" },
+              "Retry": [
+                { "ErrorEquals": ["Glue.ConcurrentRunsExceededException", "Glue.AWSGlueException"], "IntervalSeconds": 60, "MaxAttempts": 2, "BackoffRate": 2 }
+              ],
+              "End": true
+            }
+          }
+        }
+      ],
+      "ResultPath": "$.parallel_results",
+      "Catch": [
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyTransformFailure" }
+      ],
+      "Next": "RunDataQualityChecks"
+    },
+
+    "RunDataQualityChecks": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${data_quality_lambda_arn}",
+        "Payload": {
+          "layer": "silver",
+          "database": "${silver_database}",
+          "tables": ["${statistics_table}", "${reference_table}"]
+        }
+      },
+      "ResultSelector": { "Payload.$": "$.Payload" },
+      "ResultPath": "$.dq_result",
+      "Retry": [
+        { "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"], "IntervalSeconds": 15, "MaxAttempts": 2, "BackoffRate": 2 }
+      ],
+      "Catch": [
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyTransformFailure" }
+      ],
+      "Next": "EvaluateDataQuality"
+    },
+
+    "EvaluateDataQuality": {
+      "Type": "Choice",
+      "Choices": [
+        { "Variable": "$.dq_result.Payload.quality_passed", "BooleanEquals": true, "Next": "RunSilverToGoldGlueJob" }
+      ],
+      "Default": "NotifyDQFailure"
+    },
+
+    "RunSilverToGoldGlueJob": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": { "JobName": "${silver_to_gold_job}" },
+      "ResultSelector": { "JobRunId.$": "$.Id", "JobRunState.$": "$.JobRunState" },
+      "ResultPath": "$.glue_gold_result",
+      "Retry": [
+        { "ErrorEquals": ["Glue.ConcurrentRunsExceededException", "Glue.AWSGlueException"], "IntervalSeconds": 60, "MaxAttempts": 2, "BackoffRate": 2 }
+      ],
+      "Catch": [
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyGoldFailure" }
+      ],
+      "Next": "NotifySuccess"
+    },
+
+    "NotifySuccess": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${sns_topic_arn}",
+        "Subject": "[YT Pipeline] Pipeline completed successfully",
+        "Message.$": "States.Format('Pipeline run {} completed. Bronze, Silver and Gold layers updated.', $$.Execution.Id)"
+      },
+      "End": true
+    },
+
+    "NotifyIngestionFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${sns_topic_arn}",
+        "Subject": "[YT Pipeline] FAILURE - ingestion step",
+        "Message.$": "States.Format('Run {} failed: {}', $$.Execution.Id, States.JsonToString($.error))"
+      },
+      "ResultPath": null,
+      "Next": "PipelineFailed"
+    },
+
+    "NotifyTransformFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${sns_topic_arn}",
+        "Subject": "[YT Pipeline] FAILURE - bronze to silver transform",
+        "Message.$": "States.Format('Run {} failed: {}', $$.Execution.Id, States.JsonToString($.error))"
+      },
+      "ResultPath": null,
+      "Next": "PipelineFailed"
+    },
+
+    "NotifyDQFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${sns_topic_arn}",
+        "Subject": "[YT Pipeline] Data quality gate FAILED - gold not refreshed",
+        "Message.$": "States.Format('Run {} DQ result: {}', $$.Execution.Id, States.JsonToString($.dq_result.Payload))"
+      },
+      "ResultPath": null,
+      "Next": "PipelineFailed"
+    },
+
+    "NotifyGoldFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${sns_topic_arn}",
+        "Subject": "[YT Pipeline] FAILURE - silver to gold aggregation",
+        "Message.$": "States.Format('Run {} failed: {}', $$.Execution.Id, States.JsonToString($.error))"
+      },
+      "ResultPath": null,
+      "Next": "PipelineFailed"
+    },
+
+    "PipelineFailed": {
+      "Type": "Fail",
+      "Error": "PipelineFailed",
+      "Cause": "See the SNS alert and CloudWatch logs for details"
+    }
+  }
+}

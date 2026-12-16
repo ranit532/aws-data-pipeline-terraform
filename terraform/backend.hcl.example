@@ -1,0 +1,8 @@
+# Copy to backend.hcl (git-ignored), create the bucket once (versioned, encrypted,
+# public access blocked), uncomment `backend "s3" {}` in versions.tf, then:
+#   terraform init -backend-config=backend.hcl -migrate-state
+bucket       = "my-terraform-state-bucket"
+key          = "yt-data-pipeline/dev/terraform.tfstate"
+region       = "ap-south-1"
+encrypt      = true
+use_lockfile = true # S3-native state locking (Terraform >= 1.10), no DynamoDB needed
