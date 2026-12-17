@@ -347,13 +347,20 @@ data "aws_iam_policy_document" "codebuild_dbt" {
     resources = [local.bucket_arns.athena, "${local.bucket_arns.athena}/*"]
   }
   statement {
+    # Builds before the dbt workgroup existed left Gold table data under
+    # results/tables/; dbt deletes it when it replaces those tables.
+    sid       = "AthenaCleanupLegacyTables"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${local.bucket_arns.athena}/results/tables/*"]
+  }
+  statement {
     sid = "Athena"
     actions = [
       "athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults",
       "athena:StopQueryExecution", "athena:GetWorkGroup", "athena:ListDataCatalogs",
       "athena:GetDataCatalog", "athena:ListDatabases", "athena:GetDatabase", "athena:ListTableMetadata", "athena:GetTableMetadata",
     ]
-    resources = [aws_athena_workgroup.pipeline.arn, "arn:${local.partition}:athena:${local.region}:${local.account_id}:datacatalog/*"]
+    resources = [aws_athena_workgroup.dbt.arn, "arn:${local.partition}:athena:${local.region}:${local.account_id}:datacatalog/*"]
   }
   statement {
     sid = "GlueCatalogReadSilver"
@@ -397,6 +404,7 @@ resource "aws_iam_role_policy_attachment" "lambda_xray" {
     policy_admin_feed = aws_iam_role.policy_admin_feed.name
     json_to_parquet   = aws_iam_role.json_to_parquet.name
     data_quality      = aws_iam_role.data_quality.name
+    upload_intake     = aws_iam_role.upload_intake.name
   }
   role       = each.value
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSXRayDaemonWriteAccess"

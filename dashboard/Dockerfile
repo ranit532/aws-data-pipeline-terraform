@@ -23,7 +23,9 @@ RUN pip install -r backend/requirements.txt
 COPY agent/data_agent.py agent/data_agent.py
 # The agent's business definitions are the dbt docs, shipped with the image.
 COPY dbt/models/marts/schema.yml dbt/models/marts/semantic_models.yml definitions/
-COPY dashboard/backend/app.py backend/app.py
+COPY dashboard/backend/app.py dashboard/backend/ops.py backend/
+# Upload rules shared with the upload intake Lambda
+COPY src/lambdas/upload_intake/lambda_function.py upload_intake/lambda_function.py
 COPY --from=web /web/dist backend/static
 
 RUN useradd --uid 10001 --no-create-home app

@@ -41,6 +41,8 @@ locals {
     silver    = "actuarial/"                    # Silver Parquet tables: actuarial/<table>/
     dbt_gold  = "dbt/"                          # Gold tables written by dbt
     dbt_code  = "dbt_project/"                  # dbt project zip read by CodeBuild
+    landing   = "landing/"                      # uploads land here: landing/<table>/<file>.csv[.gz]
+    rejected  = "rejected/"                     # uploads that failed validation
   }
 
   # Bronze CSV extracts the crawler catalogs for ad-hoc exploration in Athena.
@@ -50,6 +52,7 @@ locals {
     policy_admin_feed = "${local.name}-policy-admin-feed"
     json_to_parquet   = "${local.name}-valuation-json-to-parquet"
     data_quality      = "${local.name}-data-quality"
+    upload_intake     = "${local.name}-upload-intake"
   }
 
   glue_job_names = {

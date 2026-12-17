@@ -103,9 +103,14 @@ def read_csv(table):
     # Drop the columns Spark derives from the entity=/year= folders; entity_code is in the file itself.
     df = df.select(*[f.name for f in SCHEMAS[table].fields])
     # The backfill is "as of" its cut-off date, so any later feed record for the same key wins.
-    return (df.withColumn("_source", F.lit("extract_csv"))
-              .withColumn("_source_ts", F.to_timestamp(F.lit("2026-11-30 23:59:59")))
-              .withColumn("_source_file", F.input_file_name()))
+    # Validated uploads (entity=UPLOADS/upload_<yyyymmddTHHMMSS>Z_*.csv) carry their upload time,
+    # so a corrected record in an upload replaces the backfill version.
+    upload_ts = F.to_timestamp(F.regexp_extract(F.input_file_name(), r"upload_(\d{8}T\d{6})Z_", 1),
+                               "yyyyMMdd'T'HHmmss")
+    return (df.withColumn("_source_file", F.input_file_name())
+              .withColumn("_source", F.when(upload_ts.isNotNull(), F.lit("upload_csv"))
+                                      .otherwise(F.lit("extract_csv")))
+              .withColumn("_source_ts", F.coalesce(upload_ts, F.to_timestamp(F.lit("2026-11-30 23:59:59")))))
 
 
 _feed_cache = {}
@@ -200,7 +205,7 @@ for table in SCHEMAS:
     frames = [f for f in (read_csv(table), feed_records(table)) if f is not None]
     if not frames:
         if table in ("policies", "premium_transactions"):
-            raise RuntimeError(f"Bronze has no data for {table}. Upload the backfill (make data upload) first.")
+            raise RuntimeError(f"Bronze has no data for {table}. Seed the backfill (make seed) first.")
         log.warn(f"No Bronze data for {table}; skipping")
         continue
     df = frames[0]

@@ -26,3 +26,13 @@ export interface Meta {
   latest_quarter: string | null;
   agent_enabled: boolean;
 }
+
+export async function postForm<T>(path: string, body: FormData): Promise<T> {
+  const res = await fetch(path, { method: "POST", body });
+  if (!res.ok) {
+    let detail = await res.text();
+    try { detail = JSON.parse(detail).detail ?? detail; } catch { /* plain text */ }
+    throw new Error(String(detail));
+  }
+  return res.json() as Promise<T>;
+}

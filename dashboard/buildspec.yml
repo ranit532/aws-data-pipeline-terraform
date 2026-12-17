@@ -44,6 +44,9 @@ phases:
               - GOLD_DATABASE=${GOLD_DATABASE}
               - SILVER_DATABASE=${SILVER_DATABASE}
               - ANTHROPIC_SECRET_ID=${ANTHROPIC_SECRET_ID}
+              - BRONZE_BUCKET=${BRONZE_BUCKET}
+              - STATE_MACHINE_ARN=${STATE_MACHINE_ARN}
+              - MAX_UPLOAD_MB=${MAX_UPLOAD_MB}
         patches:
           - target: {kind: Service, name: dashboard}
             patch: |-

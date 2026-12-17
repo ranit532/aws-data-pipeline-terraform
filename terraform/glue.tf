@@ -23,8 +23,10 @@ resource "aws_glue_crawler" "bronze_raw" {
     }
   }
 
+  # "Crawl new folders only" requires LOG for both behaviours; tables are created
+  # on the first run and new partition folders (e.g. entity=UPLOADS) are added.
   schema_change_policy {
-    update_behavior = "UPDATE_IN_DATABASE"
+    update_behavior = "LOG"
     delete_behavior = "LOG"
   }
 

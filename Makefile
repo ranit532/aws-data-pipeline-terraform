@@ -9,7 +9,7 @@ TF    := terraform -chdir=terraform
 PY    ?= python3
 
 .PHONY: help whoami init fmt validate plan apply destroy outputs seed run gold \
-        dbt-env dbt-build agent-env agent-check api-key dashboard-dev dashboard-deploy
+        dbt-env dbt-build agent-env agent-check api-key dashboard-local dashboard-deploy
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -67,9 +67,8 @@ agent-check: ## print the ground-truth answers (ARGS=--agent also scores the age
 api-key: ## store the Anthropic API key in Secrets Manager (hidden prompt)
 	scripts/set_anthropic_api_key.sh
 
-dashboard-dev: ## how to run the dashboard locally (API on :8000, Vite on :5173)
-	@echo 'Terminal 1: eval "$$(make -s agent-env)" && cd dashboard/backend && uvicorn app:app --reload --port 8000'
-	@echo 'Terminal 2: cd dashboard/frontend && npm install && npm run dev'
+dashboard-local: ## run the dashboard on this machine against the deployed AWS pipeline (http://127.0.0.1:5173)
+	scripts/dashboard_local.sh
 
 dashboard-deploy: ## build the image and deploy to EKS, all in AWS CodeBuild (needs enable_dashboard = true)
 	scripts/deploy_dashboard.sh

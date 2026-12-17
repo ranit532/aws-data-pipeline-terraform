@@ -12,6 +12,7 @@ resource "aws_sfn_state_machine" "pipeline" {
     policy_admin_feed_lambda_arn = aws_lambda_function.this["policy_admin_feed"].arn
     json_to_parquet_lambda_arn   = aws_lambda_function.this["json_to_parquet"].arn
     data_quality_lambda_arn      = aws_lambda_function.this["data_quality"].arn
+    upload_intake_lambda_arn     = aws_lambda_function.this["upload_intake"].arn
     bronze_to_silver_job         = aws_glue_job.this["bronze_to_silver"].name
     bronze_crawler               = aws_glue_crawler.bronze_raw.name
     dbt_codebuild_project        = aws_codebuild_project.dbt.name

@@ -37,6 +37,21 @@ locals {
         SNS_ALERT_TOPIC_ARN = aws_sns_topic.alerts.arn
       }
     }
+    upload_intake = {
+      name        = local.lambda_names.upload_intake
+      source_dir  = "${path.module}/../src/lambdas/upload_intake"
+      role_arn    = aws_iam_role.upload_intake.arn
+      timeout     = 300
+      memory_size = 1024
+      layers      = []
+      environment = {
+        S3_BUCKET_BRONZE = aws_s3_bucket.this["bronze"].id
+        RAW_PREFIX       = local.prefixes.raw
+        LANDING_PREFIX   = local.prefixes.landing
+        REJECTED_PREFIX  = local.prefixes.rejected
+        MAX_UPLOAD_MB    = tostring(var.max_upload_mb)
+      }
+    }
     data_quality = {
       name        = local.lambda_names.data_quality
       source_dir  = "${path.module}/../src/lambdas/data_quality"
@@ -103,6 +118,7 @@ resource "aws_lambda_function" "this" {
     aws_iam_role_policy.policy_admin_feed,
     aws_iam_role_policy.json_to_parquet,
     aws_iam_role_policy.data_quality,
+    aws_iam_role_policy.upload_intake,
     aws_iam_role_policy_attachment.lambda_xray,
   ]
 }

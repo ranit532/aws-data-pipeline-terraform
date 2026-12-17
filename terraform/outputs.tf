@@ -55,7 +55,7 @@ output "dbt_env" {
   value = {
     DBT_GOLD_DATABASE    = aws_glue_catalog_database.this["gold"].name
     DBT_SILVER_DATABASE  = aws_glue_catalog_database.this["silver"].name
-    DBT_ATHENA_WORKGROUP = aws_athena_workgroup.pipeline.name
+    DBT_ATHENA_WORKGROUP = aws_athena_workgroup.dbt.name
     DBT_S3_STAGING_DIR   = "s3://${aws_s3_bucket.this["athena"].id}/dbt/"
     DBT_S3_DATA_DIR      = "s3://${aws_s3_bucket.this["gold"].id}/${local.prefixes.dbt_gold}"
   }

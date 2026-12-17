@@ -1,7 +1,39 @@
 {
-  "Comment": "Actuarial Data Platform: policy admin feed -> bronze -> silver -> DQ gate -> dbt gold (IFRS 17 / Solvency II)",
-  "StartAt": "IngestPolicyAdminFeed",
+  "Comment": "Actuarial Data Platform: (policy admin feed | validated upload) -> bronze -> silver -> DQ gate -> dbt gold (IFRS 17 / Solvency II)",
+  "StartAt": "RouteTrigger",
   "States": {
+    "RouteTrigger": {
+      "Type": "Choice",
+      "Comment": "An S3 upload event (EventBridge) goes through upload intake; schedules and manual runs pull the policy admin feed",
+      "Choices": [
+        { "Variable": "$.detail.object.key", "IsPresent": true, "Next": "ValidateUpload" }
+      ],
+      "Default": "IngestPolicyAdminFeed"
+    },
+
+    "ValidateUpload": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${upload_intake_lambda_arn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": { "Payload.$": "$.Payload" },
+      "ResultPath": "$.upload_result",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyUploadRejected" }
+      ],
+      "Next": "WaitForS3Consistency"
+    },
+
     "IngestPolicyAdminFeed": {
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke",
@@ -78,7 +110,8 @@
               "Parameters": { "JobName": "${bronze_to_silver_job}" },
               "ResultSelector": { "JobRunId.$": "$.Id", "JobRunState.$": "$.JobRunState" },
               "Retry": [
-                { "ErrorEquals": ["Glue.ConcurrentRunsExceededException", "Glue.AWSGlueException"], "IntervalSeconds": 60, "MaxAttempts": 2, "BackoffRate": 2 }
+                { "ErrorEquals": ["Glue.ConcurrentRunsExceededException"], "IntervalSeconds": 120, "MaxAttempts": 8, "BackoffRate": 1.5, "MaxDelaySeconds": 600 },
+                { "ErrorEquals": ["Glue.AWSGlueException"], "IntervalSeconds": 60, "MaxAttempts": 2, "BackoffRate": 2 }
               ],
               "End": true
             }
@@ -162,6 +195,18 @@
         "Message.$": "States.Format('Run {} completed. Bronze, Silver and Gold (IFRS 17 / Solvency II marts) refreshed and tested.', $$.Execution.Id)"
       },
       "End": true
+    },
+
+    "NotifyUploadRejected": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${sns_topic_arn}",
+        "Subject": "[Actuarial Platform] REJECTED - uploaded file",
+        "Message.$": "States.Format('Run {} rejected upload {}: {}', $$.Execution.Id, $.detail.object.key, States.JsonToString($.error))"
+      },
+      "ResultPath": null,
+      "Next": "PipelineFailed"
     },
 
     "NotifyIngestionFailure": {

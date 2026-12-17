@@ -12,4 +12,4 @@ resources:
 configMapGenerator:
   - name: dashboard-config
     literals:
-      - AWS_REGION=ap-south-1
+      - AWS_REGION=ap-southeast-2

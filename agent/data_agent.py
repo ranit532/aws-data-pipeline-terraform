@@ -92,9 +92,20 @@ class Warehouse:
                 raise ToolError(f"Query took longer than {QUERY_TIMEOUT_S}s and was stopped. Aggregate more or filter.")
             time.sleep(delay)
             delay = min(delay * 1.5, 3.0)
-        result = self.athena.get_query_results(QueryExecutionId=qid, MaxResults=max_rows + 2)["ResultSet"]
-        columns = [c["Name"] for c in result["ResultSetMetadata"]["ColumnInfo"]]
-        rows = [[d.get("VarCharValue", "NULL") for d in r["Data"]] for r in result["Rows"]]
+        # Athena returns at most 1,000 rows per page; page until max_rows + header + 1 are read.
+        columns, rows, token = None, [], None
+        while len(rows) < max_rows + 2:
+            kw = {"QueryExecutionId": qid, "MaxResults": min(1000, max_rows + 2 - len(rows))}
+            if token:
+                kw["NextToken"] = token
+            page = self.athena.get_query_results(**kw)
+            result = page["ResultSet"]
+            if columns is None:
+                columns = [c["Name"] for c in result["ResultSetMetadata"]["ColumnInfo"]]
+            rows += [[d.get("VarCharValue", "NULL") for d in r["Data"]] for r in result["Rows"]]
+            token = page.get("NextToken")
+            if not token:
+                break
         if rows and rows[0] == columns:  # SELECT results repeat the header as the first row
             rows = rows[1:]
         return columns, rows[:max_rows], len(rows) > max_rows

@@ -13,7 +13,7 @@
 ############################################
 locals {
   dashboard = {
-    cluster_name    = "${local.name}-dashboard"
+    cluster_name    = "${local.name}-eks"
     namespace       = "actuarial"
     service_account = "dashboard"
   }
@@ -184,6 +184,39 @@ data "aws_iam_policy_document" "dashboard" {
     resources = [local.bucket_arns.athena, "${local.bucket_arns.athena}/*"]
   }
   statement {
+    sid       = "UploadToLanding"
+    actions   = ["s3:PutObject"]
+    resources = ["${local.bucket_arns.bronze}/${local.prefixes.landing}*"]
+  }
+  statement {
+    sid     = "ReadUploadStatus"
+    actions = ["s3:GetObject"]
+    resources = [
+      "${local.bucket_arns.bronze}/${local.prefixes.raw}*/entity=UPLOADS/*",
+      "${local.bucket_arns.bronze}/${local.prefixes.rejected}*",
+    ]
+  }
+  statement {
+    sid       = "ListBronze"
+    actions   = ["s3:ListBucket"]
+    resources = [local.bucket_arns.bronze]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["${local.prefixes.landing}*", "${local.prefixes.raw}*", "${local.prefixes.rejected}*"]
+    }
+  }
+  statement {
+    sid       = "PipelineRuns"
+    actions   = ["states:ListExecutions", "states:StartExecution"]
+    resources = [aws_sfn_state_machine.pipeline.arn]
+  }
+  statement {
+    sid       = "PipelineRunDetails"
+    actions   = ["states:DescribeExecution"]
+    resources = ["arn:${local.partition}:states:${local.region}:${local.account_id}:execution:${aws_sfn_state_machine.pipeline.name}:*"]
+  }
+  statement {
     sid       = "AnthropicKey"
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [aws_secretsmanager_secret.anthropic_api_key.arn]
@@ -217,8 +250,9 @@ locals {
   # Everything the image build needs, zipped from the repository by Terraform.
   dashboard_files = concat(
     [for f in fileset("${path.module}/../dashboard", "**") : "dashboard/${f}"
-    if !startswith(f, "frontend/node_modules/") && !startswith(f, "frontend/dist/") && !startswith(f, "k8s/overlays/") && !strcontains(f, "__pycache__")],
-    ["agent/data_agent.py", "dbt/models/marts/schema.yml", "dbt/models/marts/semantic_models.yml"],
+      # Skip build output and anything hidden (.venv, .env, .DS_Store): local-only, and may hold secrets.
+    if !startswith(f, "frontend/node_modules/") && !startswith(f, "frontend/dist/") && !startswith(f, "k8s/overlays/") && !strcontains(f, "__pycache__") && !startswith(f, ".") && !strcontains(f, "/.")],
+    ["agent/data_agent.py", "dbt/models/marts/schema.yml", "dbt/models/marts/semantic_models.yml", "src/lambdas/upload_intake/lambda_function.py"],
   )
 }
 
@@ -404,6 +438,9 @@ resource "aws_codebuild_project" "dashboard_deploy" {
         ANTHROPIC_SECRET_ID = aws_secretsmanager_secret.anthropic_api_key.name
         ALLOWED_CIDRS_JSON  = jsonencode(var.dashboard_allowed_cidrs)
         URL_PARAMETER       = aws_ssm_parameter.dashboard_url[0].name
+        BRONZE_BUCKET       = aws_s3_bucket.this["bronze"].id
+        STATE_MACHINE_ARN   = aws_sfn_state_machine.pipeline.arn
+        MAX_UPLOAD_MB       = tostring(var.max_upload_mb)
       }
       content {
         name  = environment_variable.key

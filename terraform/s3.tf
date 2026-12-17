@@ -69,6 +69,20 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
   }
 
   dynamic "rule" {
+    for_each = each.key == "bronze" ? [1] : []
+    content {
+      id     = "expire-rejected-uploads"
+      status = "Enabled"
+      filter {
+        prefix = local.prefixes.rejected
+      }
+      expiration {
+        days = 30
+      }
+    }
+  }
+
+  dynamic "rule" {
     for_each = each.key == "athena" ? [1] : []
     content {
       id     = "expire-query-results"

@@ -9,6 +9,7 @@ in memory for CACHE_TTL_SECONDS, because Gold changes only when the pipeline run
 Environment
   ATHENA_WORKGROUP, GOLD_DATABASE, SILVER_DATABASE, AWS_REGION
   ANTHROPIC_SECRET_ID   Secrets Manager id of the Anthropic API key (data agent)
+  BRONZE_BUCKET, STATE_MACHINE_ARN, MAX_UPLOAD_MB   uploads and pipeline runs (ops.py)
   STATIC_DIR            React build to serve (default ./static)
 """
 from __future__ import annotations
@@ -30,6 +31,7 @@ from pydantic import BaseModel, Field
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "agent"))
 sys.path.insert(0, "/app/agent")
 from data_agent import DataAgent, Warehouse  # noqa: E402
+import ops  # noqa: E402
 
 WORKGROUP = os.environ.get("ATHENA_WORKGROUP", "")
 GOLD = os.environ.get("GOLD_DATABASE", "")
@@ -250,6 +252,24 @@ def ask(body: Ask, request: Request):
 
 
 # ---------------------------------------------------------------------------
+# Operations: uploads, pipeline runs, reconciliation (see ops.py)
+# ---------------------------------------------------------------------------
+app.include_router(ops.router)
+
+
+@app.get("/api/reconciliation")
+def reconciliation():
+    if not DB.match(SILVER):
+        raise HTTPException(503, "SILVER_DATABASE not configured")
+
+    def silver(sql: str) -> list[dict]:
+        cols, rows, _ = wh().query(sql, max_rows=100)
+        return [{c: num(v) for c, v in zip(cols, r)} for r in rows]
+
+    return ops.reconciliation(silver, SILVER)
+
+
+# ---------------------------------------------------------------------------
 # React build (single-page app)
 # ---------------------------------------------------------------------------
 if (STATIC_DIR / "assets").exists():
@@ -261,4 +281,7 @@ def spa(path: str):
     index = STATIC_DIR / "index.html"
     if path.startswith("api/") or not index.exists():
         raise HTTPException(404)
+    # Top-level static files (favicon); only plain names, no path traversal.
+    if re.fullmatch(r"[A-Za-z0-9_-]+\.(svg|png|ico|txt)", path) and (STATIC_DIR / path).is_file():
+        return FileResponse(STATIC_DIR / path)
     return FileResponse(index)

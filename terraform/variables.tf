@@ -229,6 +229,12 @@ variable "athena_bytes_scanned_cutoff" {
   default     = 10737418240
 }
 
+variable "max_upload_mb" {
+  description = "Largest file the upload intake accepts (landing zone and dashboard upload)."
+  type        = number
+  default     = 100
+}
+
 variable "access_log_retention_days" {
   description = "Days to keep S3 server access logs."
   type        = number

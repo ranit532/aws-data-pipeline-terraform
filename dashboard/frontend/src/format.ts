@@ -34,3 +34,26 @@ export function pivot<T extends Record<string, unknown>>(rows: T[], x: keyof T, 
   }
   return [...out.values()];
 }
+
+const toDate = (v: string | null | undefined) => {
+  if (!v) return null;
+  let s = v.trim().replace(" ", "T");
+  if (!/[zZ]|[+-]\d\d:?\d\d$/.test(s)) s += "Z"; // Athena timestamps are UTC without a zone
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+/** Local date and time, e.g. 17 Dec, 15:42 */
+export const when = (v: string | null | undefined) => {
+  const d = toDate(v);
+  return d ? d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–";
+};
+
+/** Elapsed time between two ISO stamps (or until now), e.g. 12m 05s */
+export const duration = (start: string | null, end: string | null) => {
+  const a = toDate(start);
+  if (!a) return "–";
+  const secs = Math.max(0, Math.round(((toDate(end) ?? new Date()).getTime() - a.getTime()) / 1000));
+  const m = Math.floor(secs / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${m}m ${String(secs % 60).padStart(2, "0")}s`;
+};

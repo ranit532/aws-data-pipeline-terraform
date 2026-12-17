@@ -60,7 +60,7 @@ resource "aws_codebuild_project" "dbt" {
     }
     environment_variable {
       name  = "DBT_ATHENA_WORKGROUP"
-      value = aws_athena_workgroup.pipeline.name
+      value = aws_athena_workgroup.dbt.name
     }
     environment_variable {
       name  = "DBT_S3_STAGING_DIR"
