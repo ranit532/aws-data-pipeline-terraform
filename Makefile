@@ -6,10 +6,9 @@ export
 endif
 
 TF    := terraform -chdir=terraform
-SCALE ?= 1.0
 PY    ?= python3
 
-.PHONY: help whoami init fmt validate plan apply destroy outputs data upload run \
+.PHONY: help whoami init fmt validate plan apply destroy outputs seed run gold \
         dbt-env dbt-build agent-env agent-check api-key dashboard-dev dashboard-deploy
 
 help:
@@ -39,19 +38,19 @@ destroy: ## tear everything down
 outputs: ## show Terraform outputs
 	$(TF) output
 
-data: ## generate the synthetic insurance backfill into ./data/insurance (SCALE=1.0 is ~13M rows)
-	$(PY) scripts/generate_insurance_data.py --out data/insurance --scale $(SCALE)
-
-upload: ## upload ./data/insurance to the Bronze bucket
-	scripts/upload_sample_data.sh
+seed: ## generate the synthetic backfill in AWS CodeBuild straight into Bronze (SCALE=0.05 for a quick test)
+	scripts/seed_data.sh $(SCALE)
 
 run: ## run the Step Functions pipeline once and wait
 	scripts/run_pipeline.sh
 
+gold: ## rebuild + test the Gold layer only (dbt in AWS CodeBuild)
+	scripts/codebuild_run.sh $$($(TF) output -raw dbt_codebuild_project)
+
 dbt-env: ## print exports for running dbt locally against Athena
 	@$(TF) output -json dbt_env | $(PY) -c 'import json,sys; [print(f"export {k}={v}") for k,v in json.load(sys.stdin).items()]'
 
-dbt-build: ## run dbt build locally (first: eval "$$(make -s dbt-env)")
+dbt-build: ## optional: run dbt from this machine (first: eval "$$(make -s dbt-env)")
 	cd dbt && dbt build --profiles-dir .
 
 agent-env: ## print exports for the data agent and the dashboard API
@@ -68,5 +67,5 @@ dashboard-dev: ## how to run the dashboard locally (API on :8000, Vite on :5173)
 	@echo 'Terminal 1: eval "$$(make -s agent-env)" && cd dashboard/backend && uvicorn app:app --reload --port 8000'
 	@echo 'Terminal 2: cd dashboard/frontend && npm install && npm run dev'
 
-dashboard-deploy: ## build, push and deploy the dashboard to EKS (needs enable_dashboard = true)
+dashboard-deploy: ## build the image and deploy to EKS, all in AWS CodeBuild (needs enable_dashboard = true)
 	scripts/deploy_dashboard.sh

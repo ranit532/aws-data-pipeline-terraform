@@ -1,0 +1,64 @@
+# Runs in the CodeBuild project "<name>-dashboard-deploy" (terraform/dashboard.tf),
+# inside the VPC. Builds the image, pushes it to ECR and deploys it to EKS.
+# Every value below comes from CodeBuild environment variables set by Terraform.
+version: 0.2
+
+env:
+  shell: bash
+
+phases:
+  install:
+    commands:
+      - curl -sSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/$(curl -sSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+      - chmod +x /usr/local/bin/kubectl
+  pre_build:
+    commands:
+      - TAG="build-${CODEBUILD_BUILD_NUMBER}"
+      - REGISTRY="${ECR_REPOSITORY%%/*}"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+  build:
+    commands:
+      - docker build -f dashboard/Dockerfile -t "$ECR_REPOSITORY:$TAG" .
+      - docker push "$ECR_REPOSITORY:$TAG"
+  post_build:
+    commands:
+      - '[ "$CODEBUILD_BUILD_SUCCEEDING" = "1" ] || exit 1'
+      - aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+      - mkdir -p dashboard/k8s/overlays/generated
+      - |
+        cat > dashboard/k8s/overlays/generated/kustomization.yaml <<YAML
+        apiVersion: kustomize.config.k8s.io/v1beta1
+        kind: Kustomization
+        resources:
+          - ../../base
+        images:
+          - name: dashboard
+            newName: ${ECR_REPOSITORY}
+            newTag: "${TAG}"
+        configMapGenerator:
+          - name: dashboard-config
+            behavior: replace
+            literals:
+              - AWS_REGION=${AWS_REGION}
+              - ATHENA_WORKGROUP=${ATHENA_WORKGROUP}
+              - GOLD_DATABASE=${GOLD_DATABASE}
+              - SILVER_DATABASE=${SILVER_DATABASE}
+              - ANTHROPIC_SECRET_ID=${ANTHROPIC_SECRET_ID}
+        patches:
+          - target: {kind: Service, name: dashboard}
+            patch: |-
+              - op: replace
+                path: /spec/loadBalancerSourceRanges
+                value: ${ALLOWED_CIDRS_JSON}
+        YAML
+      - kubectl apply -k dashboard/k8s/overlays/generated
+      - kubectl -n actuarial rollout status deployment/dashboard --timeout=10m
+      - |
+        for i in $(seq 1 60); do
+          HOST="$(kubectl -n actuarial get svc dashboard -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')"
+          [ -n "$HOST" ] && break
+          sleep 10
+        done
+        URL="http://${HOST:-pending}"
+        aws ssm put-parameter --name "$URL_PARAMETER" --type String --overwrite --value "$URL" >/dev/null
+        echo "Dashboard: $URL (image $TAG)"

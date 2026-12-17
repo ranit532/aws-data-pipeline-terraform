@@ -7,8 +7,9 @@
 #   Pod Identity role: read-only Athena / Glue / S3 over Silver and Gold, plus
 #   the Anthropic API key secret for the data agent
 #
-# The Kubernetes objects live in dashboard/k8s and are applied by
-# scripts/deploy_dashboard.sh, which keeps Terraform free of a kubernetes provider.
+#   CodeBuild project (in the VPC) that builds the image, pushes it to ECR and
+#   applies the Kubernetes manifests in dashboard/k8s. No local Docker or kubectl.
+#   Run it with `make dashboard-deploy`.
 ############################################
 locals {
   dashboard = {
@@ -74,6 +75,33 @@ module "eks" {
   }
 
   cloudwatch_log_group_retention_in_days = var.log_retention_days
+
+  # The deploy build reaches the API through the private endpoint, from inside the VPC.
+  cluster_endpoint_private_access = true
+  cluster_security_group_additional_rules = {
+    dashboard_build = {
+      description              = "CodeBuild dashboard deploy to the Kubernetes API"
+      type                     = "ingress"
+      protocol                 = "tcp"
+      from_port                = 443
+      to_port                  = 443
+      source_security_group_id = aws_security_group.dashboard_build[0].id
+    }
+  }
+
+  # The deploy role applies namespace-level and cluster-level objects (the
+  # Namespace itself), so it gets cluster admin. Only the build can assume it.
+  access_entries = {
+    dashboard_build = {
+      principal_arn = aws_iam_role.dashboard_build[0].arn
+      policy_associations = {
+        admin = {
+          policy_arn   = "arn:${local.partition}:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+          access_scope = { type = "cluster" }
+        }
+      }
+    }
+  }
 }
 
 resource "aws_ecr_repository" "dashboard" {
@@ -180,4 +208,221 @@ resource "aws_eks_pod_identity_association" "dashboard" {
   namespace       = local.dashboard.namespace
   service_account = local.dashboard.service_account
   role_arn        = aws_iam_role.dashboard[0].arn
+}
+
+############################################
+# Build + deploy in AWS: CodeBuild (privileged, for the image build) in the VPC
+############################################
+locals {
+  # Everything the image build needs, zipped from the repository by Terraform.
+  dashboard_files = concat(
+    [for f in fileset("${path.module}/../dashboard", "**") : "dashboard/${f}"
+    if !startswith(f, "frontend/node_modules/") && !startswith(f, "frontend/dist/") && !startswith(f, "k8s/overlays/") && !strcontains(f, "__pycache__")],
+    ["agent/data_agent.py", "dbt/models/marts/schema.yml", "dbt/models/marts/semantic_models.yml"],
+  )
+}
+
+data "archive_file" "dashboard_source" {
+  count       = var.enable_dashboard ? 1 : 0
+  type        = "zip"
+  output_path = "${path.module}/build/dashboard_source.zip"
+
+  dynamic "source" {
+    for_each = toset(local.dashboard_files)
+    content {
+      content  = file("${path.module}/../${source.value}")
+      filename = source.value
+    }
+  }
+}
+
+resource "aws_s3_object" "dashboard_source" {
+  count       = var.enable_dashboard ? 1 : 0
+  bucket      = aws_s3_bucket.this["script"].id
+  key         = "dashboard/dashboard_source.zip"
+  source      = data.archive_file.dashboard_source[0].output_path
+  source_hash = data.archive_file.dashboard_source[0].output_md5
+
+  depends_on = [aws_s3_bucket_server_side_encryption_configuration.this]
+}
+
+resource "aws_security_group" "dashboard_build" {
+  count       = var.enable_dashboard ? 1 : 0
+  name        = "${local.name}-dashboard-build"
+  description = "CodeBuild dashboard build: egress only"
+  vpc_id      = module.vpc[0].vpc_id
+
+  egress {
+    description = "ECR, ECR Public, S3, EKS API, package mirrors"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  egress {
+    description = "Package mirrors over HTTP (dnf)"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  egress {
+    description = "DNS"
+    from_port   = 53
+    to_port     = 53
+    protocol    = "udp"
+    cidr_blocks = [var.vpc_cidr]
+  }
+}
+
+resource "aws_iam_role" "dashboard_build" {
+  count              = var.enable_dashboard ? 1 : 0
+  name               = "${local.name}-dashboard-build"
+  assume_role_policy = data.aws_iam_policy_document.assume["codebuild"].json
+}
+
+data "aws_iam_policy_document" "dashboard_build" {
+  count = var.enable_dashboard ? 1 : 0
+
+  statement {
+    sid       = "ReadSource"
+    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
+    resources = ["${local.bucket_arns.script}/dashboard/*"]
+  }
+  statement {
+    sid       = "EcrAuth"
+    actions   = ["ecr:GetAuthorizationToken", "ecr-public:GetAuthorizationToken", "sts:GetServiceBearerToken"]
+    resources = ["*"]
+  }
+  statement {
+    sid = "EcrPush"
+    actions = [
+      "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:InitiateLayerUpload",
+      "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:DescribeImages",
+    ]
+    resources = [aws_ecr_repository.dashboard[0].arn]
+  }
+  statement {
+    sid       = "Eks"
+    actions   = ["eks:DescribeCluster"]
+    resources = [module.eks[0].cluster_arn]
+  }
+  statement {
+    sid       = "PublishUrl"
+    actions   = ["ssm:PutParameter", "ssm:GetParameter"]
+    resources = [aws_ssm_parameter.dashboard_url[0].arn]
+  }
+  # CodeBuild in a VPC manages its own network interfaces.
+  statement {
+    sid = "VpcNetworking"
+    actions = [
+      "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface",
+      "ec2:DescribeSubnets", "ec2:DescribeSecurityGroups", "ec2:DescribeDhcpOptions", "ec2:DescribeVpcs",
+    ]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "VpcNetworkInterfacePermission"
+    actions   = ["ec2:CreateNetworkInterfacePermission"]
+    resources = ["arn:${local.partition}:ec2:${local.region}:${local.account_id}:network-interface/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:AuthorizedService"
+      values   = ["codebuild.amazonaws.com"]
+    }
+  }
+  statement {
+    sid       = "Kms"
+    actions   = local.kms_use_actions
+    resources = [aws_kms_key.pipeline.arn]
+  }
+  statement {
+    sid       = "Logs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.dashboard_build[0].arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "dashboard_build" {
+  count  = var.enable_dashboard ? 1 : 0
+  name   = "inline"
+  role   = aws_iam_role.dashboard_build[0].id
+  policy = data.aws_iam_policy_document.dashboard_build[0].json
+}
+
+resource "aws_cloudwatch_log_group" "dashboard_build" {
+  count             = var.enable_dashboard ? 1 : 0
+  name              = "/aws/codebuild/${local.name}-dashboard-deploy"
+  retention_in_days = var.log_retention_days
+  kms_key_id        = aws_kms_key.pipeline.arn
+}
+
+# The build writes the dashboard's load balancer URL here.
+resource "aws_ssm_parameter" "dashboard_url" {
+  count       = var.enable_dashboard ? 1 : 0
+  name        = "/${local.name}/dashboard-url"
+  description = "Dashboard URL, written by the deploy build"
+  type        = "String"
+  value       = "pending: run make dashboard-deploy"
+
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
+resource "aws_codebuild_project" "dashboard_deploy" {
+  count          = var.enable_dashboard ? 1 : 0
+  name           = "${local.name}-dashboard-deploy"
+  description    = "Builds the dashboard image, pushes it to ECR and deploys it to EKS"
+  service_role   = aws_iam_role.dashboard_build[0].arn
+  build_timeout  = 45
+  encryption_key = aws_kms_key.pipeline.arn
+
+  source {
+    type      = "S3"
+    location  = "${aws_s3_bucket.this["script"].id}/${aws_s3_object.dashboard_source[0].key}"
+    buildspec = "dashboard/buildspec.yml"
+  }
+
+  artifacts {
+    type = "NO_ARTIFACTS"
+  }
+
+  environment {
+    type            = "LINUX_CONTAINER"
+    compute_type    = "BUILD_GENERAL1_MEDIUM"
+    image           = "aws/codebuild/amazonlinux2-x86_64-standard:5.0"
+    privileged_mode = true # needed to build a container image inside CodeBuild
+
+    dynamic "environment_variable" {
+      for_each = {
+        ECR_REPOSITORY      = aws_ecr_repository.dashboard[0].repository_url
+        EKS_CLUSTER         = module.eks[0].cluster_name
+        ATHENA_WORKGROUP    = aws_athena_workgroup.pipeline.name
+        GOLD_DATABASE       = aws_glue_catalog_database.this["gold"].name
+        SILVER_DATABASE     = aws_glue_catalog_database.this["silver"].name
+        ANTHROPIC_SECRET_ID = aws_secretsmanager_secret.anthropic_api_key.name
+        ALLOWED_CIDRS_JSON  = jsonencode(var.dashboard_allowed_cidrs)
+        URL_PARAMETER       = aws_ssm_parameter.dashboard_url[0].name
+      }
+      content {
+        name  = environment_variable.key
+        value = environment_variable.value
+      }
+    }
+  }
+
+  vpc_config {
+    vpc_id             = module.vpc[0].vpc_id
+    subnets            = module.vpc[0].private_subnets
+    security_group_ids = [aws_security_group.dashboard_build[0].id]
+  }
+
+  logs_config {
+    cloudwatch_logs {
+      group_name = aws_cloudwatch_log_group.dashboard_build[0].name
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.dashboard_build]
 }

@@ -83,12 +83,12 @@ The synthetic data contains recognisable events, so the dashboard has something 
 | `kms.tf` | One customer-managed key with rotation (S3, SNS, Secrets Manager, Logs, Athena, CodeBuild, ECR, EKS secrets) |
 | `lambda.tf` | 3 Lambdas: policy admin feed, valuation JSON → Parquet, data quality gate |
 | `glue.tf` | 3 catalog databases, the Bronze crawler, the Bronze → Silver Spark job |
-| `codebuild.tf` | The dbt project bundle and the CodeBuild project that runs `dbt build` |
+| `codebuild.tf` | CodeBuild projects for `dbt build` (Gold) and for seeding the synthetic data into Bronze |
 | `athena.tf` | Workgroup (engine v3, enforced encrypted results, per-query scan limit) and saved queries from `sql/` |
 | `stepfunctions.tf` | The state machine, its logging, and an EventBridge schedule (disabled by default) |
 | `sns.tf`, `secrets.tf` | Encrypted alert topic; Secrets Manager container for the Anthropic API key |
 | `iam.tf` | One least-privilege role per component |
-| `dashboard.tf` | *(optional, `enable_dashboard`)* VPC, EKS Auto Mode cluster, ECR repository, Pod Identity role |
+| `dashboard.tf` | *(optional, `enable_dashboard`)* VPC, EKS Auto Mode cluster, ECR repository, Pod Identity role, and the CodeBuild project that builds and deploys the dashboard |
 | `quicksight.tf` | *(optional, `enable_quicksight`)* Athena data source and five direct-query datasets |
 
 ---
@@ -96,14 +96,14 @@ The synthetic data contains recognisable events, so the dashboard has something 
 ## Repository layout
 
 ```
-scripts/generate_insurance_data.py   synthetic backfill (deterministic; --scale)
+scripts/generate_insurance_data.py   synthetic backfill (deterministic; --scale), run in CodeBuild by make seed
 src/lambdas/policy_admin_feed/       recurring feed into Bronze
 src/lambdas/actuarial_json_to_parquet/  valuation, market and reference JSON -> Silver
 src/lambdas/data_quality/            Athena checks + actuarial controls (CSM roll-forward, tiers, FX coverage)
 src/glue_jobs/                       Spark: CSV extracts + feed -> Silver
 dbt/                                 Gold layer: models, tests, docs, semantic layer, buildspec.yml
 agent/                               data agent (Claude + Athena), ground-truth answers
-dashboard/                           FastAPI backend, React frontend, Dockerfile, Kubernetes manifests
+dashboard/                           FastAPI backend, React frontend, Dockerfile, buildspec, Kubernetes manifests
 sql/                                 saved Athena queries
 terraform/                           all infrastructure
 ```
@@ -113,7 +113,13 @@ terraform/                           all infrastructure
 ## Quick start
 
 ### 0. Prerequisites
-Terraform ≥ 1.10, AWS CLI v2, Python 3.12 (`pip install -r requirements-data.txt`), and an AWS account. To use the dashboard you also need Docker, kubectl and Node 22.
+Terraform ≥ 1.10, AWS CLI v2 and an AWS account. That's all. Everything else runs **in AWS**:
+
+- **AWS CodeBuild** generates the synthetic data straight into S3;
+- **dbt** runs in CodeBuild;
+- the dashboard image is built and deployed to EKS by CodeBuild inside the VPC, from ECR Public base images.
+
+No Docker, kubectl, Node or local data generation is needed.
 
 ### 1. Provide AWS credentials (outside the repo)
 
@@ -132,11 +138,11 @@ cp terraform/terraform.tfvars.example terraform/terraform.tfvars   # set allowed
 make init plan apply
 ```
 
-### 3. Generate and load the data
+### 3. Seed the data (in AWS)
 
 ```bash
-make data            # ~45 s, ~160 MB gzipped; SCALE=0.05 for a quick test
-make upload
+make seed            # CodeBuild generates ~13M rows (~160 MB gzipped) into the Bronze bucket, ~3 min
+                     # SCALE=0.05 make seed   for a quick, small run
 ```
 
 ### 4. Run the pipeline
@@ -145,12 +151,12 @@ make upload
 make run             # feed -> Silver -> DQ gate -> dbt Gold, then an SNS success message
 ```
 
-Set `enable_schedule = true` to run it every 6 hours. Each run adds a new batch from the policy admin feed.
+Set `enable_schedule = true` to run it every 6 hours. Each run adds a new batch from the policy admin feed. `make gold` rebuilds and tests only the Gold layer (dbt in CodeBuild).
 
 ### 5. Explore
 
 - **Athena:** use the saved queries in the workgroup (group PBT, solvency ratio walk, CSM roll-forward, A vs E, tiering headroom).
-- **dbt locally:** `eval "$(make -s dbt-env)" && make dbt-build`
+- **dbt:** `make gold` runs it in CodeBuild. To run it from your machine instead: `eval "$(make -s dbt-env)" && make dbt-build`.
 - **Data agent:**
   ```bash
   pip install -r agent/requirements.txt
@@ -175,8 +181,10 @@ dashboard_allowed_cidrs = ["<your-ip>/32"]
 ```bash
 make plan apply
 make api-key            # Anthropic key for "Ask the data" (hidden prompt, stored in Secrets Manager)
-make dashboard-deploy   # docker build + push to ECR + kubectl apply; prints the URL
+make dashboard-deploy   # CodeBuild: builds the image, pushes to ECR, deploys to EKS; prints the URL
 ```
+
+The deploy job runs inside the VPC and reaches the Kubernetes API through its private endpoint. The image tag is the build number (ECR tags are immutable). After changing the dashboard code, run `make plan apply` (it re-uploads the source), then `make dashboard-deploy`.
 
 ### 7. Optional: QuickSight
 Subscribe to QuickSight in the console once. Then set `enable_quicksight = true` and `quicksight_principal_arn`, and apply. The datasets query the Gold marts directly, so they always show the latest dbt build.
@@ -216,7 +224,7 @@ Key variables (see [`terraform/variables.tf`](terraform/variables.tf) for all of
 Each pipeline run costs well under $1:
 
 - a Glue job at 4 × G.1X for a few minutes: about $0.30 to $0.60;
-- a small CodeBuild run of dbt: about $0.05;
+- a small CodeBuild run of dbt: about $0.05 (seeding the data once costs about the same);
 - Lambda, Athena and S3: pennies.
 
 Fixed monthly costs are the KMS key (about $1) and the secret (about $0.40). The schedule is **off** by default.
@@ -238,6 +246,7 @@ The optional EKS dashboard costs about **$0.20/hour** while it exists (cluster, 
 - **A data quality gate before Gold.** It checks row counts, nulls, freshness, referential integrity, the CSM roll-forward, own-funds tiers and FX coverage. Gold is refreshed only when every check passes.
 - **Idempotent and replayable.** Silver is a full refresh, deduplicated to the newest version of each record. The feed is deterministic per batch, so retries overwrite rather than duplicate.
 - **Semantic layer as the contract.** The dashboard, QuickSight and the data agent all read the same documented marts and metric definitions.
+- **AWS end to end:** data generation, transformation, dbt, image builds and deployments all run in AWS (CodeBuild, Glue, Lambda, Step Functions). Your laptop only runs Terraform and the AWS CLI.
 - **Least privilege everywhere:**
   - one IAM role per component;
   - dbt can write only Gold;
@@ -248,7 +257,7 @@ The optional EKS dashboard costs about **$0.20/hour** while it exists (cluster, 
   - gitleaks;
   - terraform fmt/validate and a Trivy IaC scan;
   - a Python compile check and `dbt parse`;
-  - the React build and the Docker image build.
+  - the React type-check and build.
 
 ## Data
 

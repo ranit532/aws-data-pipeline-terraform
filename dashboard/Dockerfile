@@ -1,9 +1,9 @@
 # Dashboard image: React build served by the FastAPI backend, which also runs
-# the data agent. Build context is the repository root:
-#   docker build -f dashboard/Dockerfile -t actuarial-dashboard .
+# the data agent. Build context is the repository root.
+#   Built in AWS CodeBuild (dashboard/buildspec.yml); base images come from ECR Public.
 
 # ---- 1. React build -------------------------------------------------------
-FROM node:22-alpine AS web
+FROM public.ecr.aws/docker/library/node:22-alpine AS web
 WORKDIR /web
 COPY dashboard/frontend/package.json dashboard/frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -11,7 +11,7 @@ COPY dashboard/frontend/ ./
 RUN npm run build
 
 # ---- 2. API + static files ------------------------------------------------
-FROM python:3.12-slim
+FROM public.ecr.aws/docker/library/python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \

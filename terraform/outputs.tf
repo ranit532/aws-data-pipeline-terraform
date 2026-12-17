@@ -24,6 +24,11 @@ output "dbt_codebuild_project" {
   value = aws_codebuild_project.dbt.name
 }
 
+output "seed_codebuild_project" {
+  description = "Generates the synthetic backfill in AWS (make seed)."
+  value       = aws_codebuild_project.seed.name
+}
+
 output "state_machine_arn" {
   value = aws_sfn_state_machine.pipeline.arn
 }
@@ -64,6 +69,8 @@ output "dashboard" {
     namespace       = local.dashboard.namespace
     service_account = local.dashboard.service_account
     allowed_cidrs   = var.dashboard_allowed_cidrs
+    deploy_project  = aws_codebuild_project.dashboard_deploy[0].name
+    url_parameter   = aws_ssm_parameter.dashboard_url[0].name
   } : null
 }
 

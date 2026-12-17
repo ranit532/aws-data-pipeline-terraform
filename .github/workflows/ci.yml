@@ -89,5 +89,3 @@ jobs:
       - name: Type-check and build the React app
         working-directory: dashboard/frontend
         run: npm ci && npm run build
-      - name: Build the container image
-        run: docker build -f dashboard/Dockerfile -t actuarial-dashboard:ci .

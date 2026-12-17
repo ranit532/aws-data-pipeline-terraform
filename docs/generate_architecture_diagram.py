@@ -218,9 +218,9 @@ panel(815, TOP, 1135, BOT, "Gold Layer\n(dbt marts)", GOLD)
 panel(1150, TOP, 1390, BOT, "Analytics /\nConsumption")
 
 # Data sources
-cylinder(55, 205, "Policy, claims\n& finance\nextracts")
+cylinder(55, 205, "Synthetic\npolicy, claims\n& finance")
 cylinder(55, 330, "Valuation engine\n(IFRS 17, SII)\n+ market data")
-terminal(170, 265, "Upload\nscript")
+icon("codebuild", 170, 265, "AWS CodeBuild\n(data seed)", size=44)
 arrow(75, 205, 112, 205, 112, 258, 146, 258)
 arrow(75, 330, 112, 330, 112, 272, 146, 272)
 cylinder(55, 445, "Policy admin\nsystem")
