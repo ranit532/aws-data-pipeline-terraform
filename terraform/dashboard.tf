@@ -25,7 +25,7 @@ data "aws_availability_zones" "available" {
 
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
-  version = "~> 5.21"
+  version = "~> 6.9"
   count   = var.enable_dashboard ? 1 : 0
 
   name = "${local.name}-dashboard"
