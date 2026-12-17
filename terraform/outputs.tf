@@ -64,12 +64,13 @@ output "dbt_env" {
 output "dashboard" {
   description = "Dashboard deployment details (null when enable_dashboard = false)."
   value = var.enable_dashboard ? {
-    cluster_name    = module.eks[0].cluster_name
+    cluster_name    = local.dashboard.cluster_name
+    running         = local.dashboard_on
     ecr_repository  = aws_ecr_repository.dashboard[0].repository_url
     namespace       = local.dashboard.namespace
     service_account = local.dashboard.service_account
     allowed_cidrs   = var.dashboard_allowed_cidrs
-    deploy_project  = aws_codebuild_project.dashboard_deploy[0].name
+    deploy_project  = local.dashboard_on ? aws_codebuild_project.dashboard_deploy[0].name : null
     url_parameter   = aws_ssm_parameter.dashboard_url[0].name
   } : null
 }

@@ -196,6 +196,16 @@ make dashboard-deploy   # CodeBuild: builds the image, pushes to ECR, deploys to
 
 The deploy job runs inside the VPC and reaches the Kubernetes API through its private endpoint. The image tag is the build number (ECR tags are immutable). After changing the dashboard code, run `make plan apply` (it re-uploads the source), then `make dashboard-deploy`.
 
+#### Day/night switch: stop paying for EKS when you're not using it
+
+```bash
+make up       # start of day: creates EKS, VPC and NAT, deploys the dashboard, prints the URL (~20-25 min)
+make status   # is it running, the URL, rough hourly cost
+make down     # end of day: removes the dashboard, its load balancer, EKS, VPC and NAT (~15 min)
+```
+
+`make down` removes only what costs money while idle. The data platform (S3 data, Glue, Lambda, Athena, Step Functions, SNS, dbt) stays up: uploads, pipeline runs and `make dashboard-local` keep working, and the image repository and IAM roles are kept for the next `make up`. The load balancer's address changes on every `make up`, so use the URL it prints. The switch position is saved in `terraform/runtime.auto.tfvars` (git-ignored), so a later `make apply` doesn't undo it.
+
 ### 7. Optional: QuickSight
 Subscribe to QuickSight in the console once. Then set `enable_quicksight = true` and `quicksight_principal_arn`, and apply. The datasets query the Gold marts directly, so they always show the latest dbt build.
 
@@ -239,7 +249,7 @@ Each pipeline run costs well under $1:
 
 Fixed monthly costs are the KMS key (about $1) and the secret (about $0.40). The schedule is **off** by default.
 
-The optional EKS dashboard costs about **$0.20/hour** while it exists (cluster, Auto Mode nodes, NAT gateway, load balancer). Destroy it, or set `enable_dashboard = false`, when you're not using it. QuickSight is billed per user.
+The optional EKS dashboard costs roughly **$0.25 to $0.35/hour** while it's up (EKS control plane, Auto Mode nodes, NAT gateway, load balancer), about $6 to $8 a day if left on. Run `make down` at the end of the day; with it down, the hourly cost is zero. QuickSight is billed per user.
 
 ---
 

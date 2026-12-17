@@ -12,6 +12,12 @@
 #   Run it with `make dashboard-deploy`.
 ############################################
 locals {
+  # dashboard_running is the day/night switch (scripts/platform.sh). Off removes
+  # only what costs money while idle: the VPC and its NAT gateway, the EKS
+  # cluster and its nodes, and the deploy build that runs inside the VPC. The
+  # image repository, IAM roles, source bundle and URL parameter stay.
+  dashboard_on = var.enable_dashboard && var.dashboard_running
+
   dashboard = {
     cluster_name    = "${local.name}-eks"
     namespace       = "actuarial"
@@ -26,7 +32,7 @@ data "aws_availability_zones" "available" {
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
   version = "~> 5.21"
-  count   = var.enable_dashboard ? 1 : 0
+  count   = local.dashboard_on ? 1 : 0
 
   name = "${local.name}-dashboard"
   cidr = var.vpc_cidr
@@ -46,7 +52,7 @@ module "vpc" {
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
   version = "~> 20.33"
-  count   = var.enable_dashboard ? 1 : 0
+  count   = local.dashboard_on ? 1 : 0
 
   cluster_name    = local.dashboard.cluster_name
   cluster_version = var.eks_kubernetes_version
@@ -236,7 +242,7 @@ resource "aws_iam_role_policy" "dashboard" {
 }
 
 resource "aws_eks_pod_identity_association" "dashboard" {
-  count           = var.enable_dashboard ? 1 : 0
+  count           = local.dashboard_on ? 1 : 0
   cluster_name    = module.eks[0].cluster_name
   namespace       = local.dashboard.namespace
   service_account = local.dashboard.service_account
@@ -281,7 +287,7 @@ resource "aws_s3_object" "dashboard_source" {
 }
 
 resource "aws_security_group" "dashboard_build" {
-  count       = var.enable_dashboard ? 1 : 0
+  count       = local.dashboard_on ? 1 : 0
   name        = "${local.name}-dashboard-build"
   description = "CodeBuild dashboard build: egress only"
   vpc_id      = module.vpc[0].vpc_id
@@ -339,7 +345,7 @@ data "aws_iam_policy_document" "dashboard_build" {
   statement {
     sid       = "Eks"
     actions   = ["eks:DescribeCluster"]
-    resources = [module.eks[0].cluster_arn]
+    resources = ["arn:${local.partition}:eks:${local.region}:${local.account_id}:cluster/${local.dashboard.cluster_name}"]
   }
   statement {
     sid       = "PublishUrl"
@@ -405,7 +411,7 @@ resource "aws_ssm_parameter" "dashboard_url" {
 }
 
 resource "aws_codebuild_project" "dashboard_deploy" {
-  count          = var.enable_dashboard ? 1 : 0
+  count          = local.dashboard_on ? 1 : 0
   name           = "${local.name}-dashboard-deploy"
   description    = "Builds the dashboard image, pushes it to ECR and deploys it to EKS"
   service_role   = aws_iam_role.dashboard_build[0].arn

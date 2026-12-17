@@ -246,3 +246,9 @@ variable "force_destroy_buckets" {
   type        = bool
   default     = true
 }
+
+variable "dashboard_running" {
+  description = "Day/night switch for the dashboard's compute (EKS, VPC, NAT gateway). Set by scripts/platform.sh through runtime.auto.tfvars; the data pipeline is not affected."
+  type        = bool
+  default     = true
+}
