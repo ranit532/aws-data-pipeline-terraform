@@ -45,7 +45,7 @@ module "vpc" {
 
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
-  version = "~> 20.33"
+  version = "~> 21.30"
   count   = var.enable_dashboard ? 1 : 0
 
   cluster_name    = local.dashboard.cluster_name
