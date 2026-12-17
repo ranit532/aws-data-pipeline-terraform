@@ -3,7 +3,7 @@
 #   Built in AWS CodeBuild (dashboard/buildspec.yml); base images come from ECR Public.
 
 # ---- 1. React build -------------------------------------------------------
-FROM public.ecr.aws/docker/library/node:22-alpine AS web
+FROM public.ecr.aws/docker/library/node:26-alpine AS web
 WORKDIR /web
 COPY dashboard/frontend/package.json dashboard/frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
