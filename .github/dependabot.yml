@@ -1,0 +1,18 @@
+# Weekly dependency and security updates for every ecosystem in the repo.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: terraform
+    directory: /terraform
+    schedule: { interval: weekly }
+  - package-ecosystem: pip
+    directories: [/, /dbt, /agent, /dashboard/backend]
+    schedule: { interval: weekly }
+  - package-ecosystem: npm
+    directory: /dashboard/frontend
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /dashboard
+    schedule: { interval: weekly }

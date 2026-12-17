@@ -10,7 +10,7 @@ actuarial_platform:
   outputs:
     aws:
       type: athena
-      region_name: "{{ env_var('AWS_REGION', 'ap-south-1') }}"
+      region_name: "{{ env_var('AWS_REGION', 'ap-southeast-2') }}"
       database: awsdatacatalog
       schema: "{{ env_var('DBT_GOLD_DATABASE') }}"
       work_group: "{{ env_var('DBT_ATHENA_WORKGROUP') }}"

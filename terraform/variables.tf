@@ -4,7 +4,7 @@
 variable "aws_region" {
   description = "AWS region to deploy into."
   type        = string
-  default     = "ap-south-1"
+  default     = "ap-southeast-2"
 }
 
 variable "aws_profile" {
@@ -227,6 +227,12 @@ variable "athena_bytes_scanned_cutoff" {
   description = "Per-query Athena scan limit in bytes (cost guard rail). Default 10 GB."
   type        = number
   default     = 10737418240
+}
+
+variable "access_log_retention_days" {
+  description = "Days to keep S3 server access logs."
+  type        = number
+  default     = 90
 }
 
 variable "force_destroy_buckets" {

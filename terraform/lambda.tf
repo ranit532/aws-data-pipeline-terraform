@@ -90,6 +90,10 @@ resource "aws_lambda_function" "this" {
     variables = each.value.environment
   }
 
+  tracing_config {
+    mode = "Active"
+  }
+
   logging_config {
     log_format = "Text"
     log_group  = aws_cloudwatch_log_group.lambda[each.key].name
@@ -99,5 +103,6 @@ resource "aws_lambda_function" "this" {
     aws_iam_role_policy.policy_admin_feed,
     aws_iam_role_policy.json_to_parquet,
     aws_iam_role_policy.data_quality,
+    aws_iam_role_policy_attachment.lambda_xray,
   ]
 }

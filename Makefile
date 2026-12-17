@@ -17,8 +17,12 @@ help:
 whoami: ## Show which AWS account/identity Terraform will use
 	aws sts get-caller-identity --query '{Account:Account,Arn:Arn}' --output table
 
-init: ## terraform init
-	$(TF) init
+state-bucket: ## one-time: create the hardened Terraform state bucket and terraform/backend.hcl
+	scripts/bootstrap_state_bucket.sh
+
+init: ## terraform init against the remote S3 state (run make state-bucket first)
+	@test -f terraform/backend.hcl || { echo 'terraform/backend.hcl missing: run make state-bucket'; exit 1; }
+	$(TF) init -backend-config=backend.hcl
 
 fmt: ## terraform fmt
 	$(TF) fmt -recursive

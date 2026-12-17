@@ -390,3 +390,14 @@ resource "aws_iam_role_policy" "codebuild_dbt" {
   role   = aws_iam_role.codebuild_dbt.id
   policy = data.aws_iam_policy_document.codebuild_dbt.json
 }
+
+# X-Ray tracing for the Lambdas (tracing_config = Active)
+resource "aws_iam_role_policy_attachment" "lambda_xray" {
+  for_each = {
+    policy_admin_feed = aws_iam_role.policy_admin_feed.name
+    json_to_parquet   = aws_iam_role.json_to_parquet.name
+    data_quality      = aws_iam_role.data_quality.name
+  }
+  role       = each.value
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AWSXRayDaemonWriteAccess"
+}

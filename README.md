@@ -135,6 +135,7 @@ make whoami          # confirm the account before deploying
 
 ```bash
 cp terraform/terraform.tfvars.example terraform/terraform.tfvars   # set allowed_account_ids, alert_email
+make state-bucket   # one-time: hardened, encrypted S3 bucket for Terraform state
 make init plan apply
 ```
 
@@ -205,7 +206,7 @@ Key variables (see [`terraform/variables.tf`](terraform/variables.tf) for all of
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `aws_region` | `ap-south-1` | Deployment region |
+| `aws_region` | `ap-southeast-2` | Deployment region |
 | `environment` | `dev` | `dev`, `staging` or `prod` (used in names) |
 | `allowed_account_ids` | `[]` | Guard rail against deploying to the wrong account |
 | `enable_schedule` / `schedule_expression` | `false` / `rate(6 hours)` | Recurring runs |

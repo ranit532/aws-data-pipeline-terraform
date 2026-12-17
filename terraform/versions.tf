@@ -16,11 +16,8 @@ terraform {
     }
   }
 
-  # Remote state (recommended for anything beyond a personal sandbox).
-  # Local state is used by default. To switch to S3 with native locking:
-  #   1. cp backend.hcl.example backend.hcl   (git-ignored) and fill it in
-  #   2. uncomment the line below
-  #   3. terraform init -backend-config=backend.hcl -migrate-state
-  #
-  # backend "s3" {}
+  # Remote state in S3 (encrypted, versioned, S3-native locking).
+  # Settings come from terraform/backend.hcl (git-ignored), written by
+  # scripts/bootstrap_state_bucket.sh; `make init` passes it in.
+  backend "s3" {}
 }
