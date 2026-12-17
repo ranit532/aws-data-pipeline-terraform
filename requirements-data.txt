@@ -1,3 +1,3 @@
 # Synthetic data generator (scripts/generate_insurance_data.py)
-numpy>=1.26
+numpy>=2.5.5
 pandas>=2.2
