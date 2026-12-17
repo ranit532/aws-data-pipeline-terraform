@@ -1,18 +1,26 @@
-# Weekly dependency and security updates for every ecosystem in the repo.
+# Dependabot watches every ecosystem in the repo but opens no pull requests
+# (open-pull-requests-limit: 0), so it creates no branches. Vulnerable
+# dependencies still raise Dependabot alerts in the repo's Security tab.
+# To get update pull requests again, raise the limit on the ecosystems you want.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    open-pull-requests-limit: 0
   - package-ecosystem: terraform
     directory: /terraform
     schedule: { interval: weekly }
+    open-pull-requests-limit: 0
   - package-ecosystem: pip
     directories: [/, /dbt, /agent, /dashboard/backend]
     schedule: { interval: weekly }
+    open-pull-requests-limit: 0
   - package-ecosystem: npm
     directory: /dashboard/frontend
     schedule: { interval: weekly }
+    open-pull-requests-limit: 0
   - package-ecosystem: docker
     directory: /dashboard
     schedule: { interval: weekly }
+    open-pull-requests-limit: 0
