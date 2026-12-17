@@ -1,0 +1,106 @@
+# SEMANTIC LAYER: the governed metrics. Each one is defined once here, and the
+# dashboard and the data agent use these definitions instead of re-deriving them.
+# (MetricFlow has no Athena adapter yet, so these are definitions dbt validates.
+# The queries that implement them are in the fct_ models and sql/.)
+semantic_models:
+  - name: profit_before_tax
+    primary_entity: entity_quarter
+    model: ref('fct_profit_before_tax')
+    defaults: {agg_time_dimension: valuation_date}
+    entities:
+      - {name: entity, type: foreign, expr: entity_code}
+    dimensions:
+      - {name: valuation_date, type: time, type_params: {time_granularity: quarter}}
+      - {name: reporting_quarter, type: categorical}
+    measures:
+      - {name: pbt_gbp, agg: sum, expr: profit_before_tax_gbp, description: "Profit before tax in GBP (average FX rate)."}
+      - {name: insurance_revenue_gbp, agg: sum, expr: insurance_revenue_gbp}
+      - {name: insurance_service_result_gbp, agg: sum, expr: insurance_service_result_gbp}
+      - {name: net_investment_result_gbp, agg: sum, expr: net_investment_result_gbp}
+
+  - name: csm_rollforward
+    primary_entity: goc_quarter
+    model: ref('fct_ifrs17_csm_rollforward')
+    defaults: {agg_time_dimension: valuation_date}
+    entities:
+      - {name: group_of_contracts, type: foreign, expr: group_of_contracts_id}
+      - {name: entity, type: foreign, expr: entity_code}
+    dimensions:
+      - {name: valuation_date, type: time, type_params: {time_granularity: quarter}}
+      - {name: product_code, type: categorical}
+      - {name: measurement_model, type: categorical}
+      - {name: profitability_group, type: categorical}
+    measures:
+      - {name: csm_closing_gbp, agg: sum, expr: csm_closing_gbp, description: "Closing CSM in GBP (closing FX rate). Do not sum across quarters."}
+      - {name: csm_new_business_gbp, agg: sum, expr: csm_new_business_gbp}
+      - {name: csm_release_gbp, agg: sum, expr: csm_release_gbp}
+
+  - name: actual_vs_expected
+    primary_entity: goc_quarter_ave
+    model: ref('fct_actual_vs_expected')
+    defaults: {agg_time_dimension: valuation_date}
+    entities:
+      - {name: group_of_contracts, type: foreign, expr: group_of_contracts_id}
+      - {name: entity, type: foreign, expr: entity_code}
+    dimensions:
+      - {name: valuation_date, type: time, type_params: {time_granularity: quarter}}
+      - {name: product_code, type: categorical}
+    measures:
+      - {name: actual_claims_gbp, agg: sum}
+      - {name: expected_claims_gbp, agg: sum}
+      - {name: claims_variance_gbp, agg: sum}
+      - {name: expense_variance_gbp, agg: sum}
+      - {name: premium_variance_gbp, agg: sum}
+
+  - name: solvency_position
+    primary_entity: entity_quarter_solvency
+    model: ref('fct_solvency_position')
+    defaults: {agg_time_dimension: valuation_date}
+    entities:
+      - {name: entity, type: foreign, expr: entity_code}
+    dimensions:
+      - {name: valuation_date, type: time, type_params: {time_granularity: quarter}}
+    measures:
+      - {name: eligible_own_funds_gbp, agg: sum, description: "Eligible own funds after tiering limits, GBP closing rate."}
+      - {name: total_own_funds_gbp, agg: sum}
+      - {name: scr_gbp, agg: sum}
+      - {name: mcr_gbp, agg: sum}
+
+metrics:
+  - name: profit_before_tax
+    label: Profit before tax (GBP)
+    type: simple
+    type_params: {measure: pbt_gbp}
+  - name: insurance_service_result
+    label: Insurance service result (GBP)
+    type: simple
+    type_params: {measure: insurance_service_result_gbp}
+  - name: csm_release
+    label: CSM released to profit (GBP)
+    type: simple
+    type_params: {measure: csm_release_gbp}
+  - name: actual_claims
+    label: Actual insurance claims paid (GBP)
+    type: simple
+    type_params: {measure: actual_claims_gbp}
+  - name: expected_claims
+    label: Expected claims (GBP)
+    type: simple
+    type_params: {measure: expected_claims_gbp}
+  - name: claims_ae_ratio
+    label: Claims actual / expected
+    type: ratio
+    type_params: {numerator: actual_claims, denominator: expected_claims}
+  - name: eligible_own_funds
+    label: Eligible own funds (GBP)
+    type: simple
+    type_params: {measure: eligible_own_funds_gbp}
+  - name: scr
+    label: Solvency capital requirement (GBP)
+    type: simple
+    type_params: {measure: scr_gbp}
+  - name: solvency_ratio
+    label: Solvency II ratio (eligible own funds / SCR)
+    description: Group ratio = total eligible own funds / total SCR, both in GBP. Never an average of entity ratios.
+    type: ratio
+    type_params: {numerator: eligible_own_funds, denominator: scr}

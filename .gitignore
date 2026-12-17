@@ -15,7 +15,7 @@ credentials.*
 .aws/
 *secret*
 !**/secrets.tf
-!scripts/set_youtube_api_key.sh
+!scripts/set_anthropic_api_key.sh
 
 # Terraform state and local working dirs (state can contain sensitive values)
 **/.terraform/*
@@ -44,8 +44,20 @@ terraform.rc
 terraform/build/
 *.zip
 
-# Sample datasets are downloaded on demand, never committed
+# Synthetic data is generated on demand (make data), never committed
 data/
+
+# dbt
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+
+# Dashboard
+node_modules/
+dashboard/frontend/dist/
+dashboard/k8s/overlays/generated/
+*.tsbuildinfo
 
 # Python
 __pycache__/

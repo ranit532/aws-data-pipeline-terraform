@@ -1,9 +1,9 @@
 ############################################
 # Medallion data lake buckets
-#   bronze : raw CSV (Kaggle backfill) + raw JSON (YouTube API)
-#   silver : cleansed Parquet
-#   gold   : business aggregates (Parquet)
-#   script : Glue scripts and Glue temp dir
+#   bronze : CSV extracts, hourly JSONL policy admin feed, valuation JSON
+#   silver : cleansed, typed Parquet (Glue job + Lambda)
+#   gold   : IFRS 17 / Solvency II marts (Parquet, built by dbt on Athena)
+#   script : Glue script, Glue temp dir, dbt project bundle
 #   athena : Athena query results
 #
 # Every bucket: private (public access blocked), owner-enforced,
@@ -119,8 +119,7 @@ resource "aws_s3_bucket_policy" "this" {
 ############################################
 resource "aws_s3_object" "glue_scripts" {
   for_each = {
-    bronze_to_silver = "bronze_to_silver_statistics.py"
-    silver_to_gold   = "silver_to_gold_analytics.py"
+    bronze_to_silver = "bronze_to_silver_actuarial.py"
   }
 
   bucket      = aws_s3_bucket.this["script"].id

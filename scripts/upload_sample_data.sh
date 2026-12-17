@@ -1,31 +1,19 @@
 #!/usr/bin/env bash
-# Upload the Kaggle backfill in ./data to the Bronze bucket using the layout the
-# pipeline expects:
-#   youtube/raw_statistics/region=<r>/<R>videos.csv
-#   youtube/raw_statistics_reference_data/region=<r>/<R>_category_id.json
+# Upload the synthetic backfill in ./data/insurance to the Bronze bucket. The
+# generator already writes the layout the pipeline expects:
+#   actuarial/raw/<table>/entity=XX/[year=YYYY/]*.csv.gz   policy admin, claims, finance extracts
+#   actuarial/valuation/{ifrs17,solvency2}/valuation_date=D/entity=XX/*.json
+#   actuarial/market_data/month=YYYY-MM/*.json              FX rates and yield curves
+#   actuarial/reference/*.json                              entities, products, policy id ranges
 #
-# Usage: scripts/upload_sample_data.sh [REGION ...]    (default: every file in ./data)
+# Usage: scripts/upload_sample_data.sh [DATA_DIR]     (default ./data/insurance)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DATA="$ROOT/data"
+DATA="${1:-$ROOT/data/insurance}"
+[[ -d "$DATA/actuarial" ]] || { echo "No data in $DATA. Run: make data" >&2; exit 1; }
 BRONZE="$(terraform -chdir="$ROOT/terraform" output -json buckets | python3 -c 'import json,sys; print(json.load(sys.stdin)["bronze"])')"
 
-if [[ $# -gt 0 ]]; then
-  REGIONS=("$@")
-else
-  REGIONS=()
-  for f in "$DATA"/*videos.csv; do
-    [[ -e "$f" ]] || { echo "No CSV files in $DATA. Run scripts/fetch_sample_data.sh first." >&2; exit 1; }
-    b="$(basename "$f")"; REGIONS+=("${b%videos.csv}")
-  done
-fi
-
-for r in "${REGIONS[@]}"; do
-  R="$(echo "$r" | tr '[:lower:]' '[:upper:]')"
-  l="$(echo "$r" | tr '[:upper:]' '[:lower:]')"
-  echo "→ region=$l"
-  aws s3 cp "$DATA/${R}videos.csv" "s3://$BRONZE/youtube/raw_statistics/region=$l/${R}videos.csv" --only-show-errors
-  aws s3 cp "$DATA/${R}_category_id.json" "s3://$BRONZE/youtube/raw_statistics_reference_data/region=$l/${R}_category_id.json" --only-show-errors
-done
+echo "Uploading $(du -sh "$DATA/actuarial" | cut -f1) to s3://$BRONZE/actuarial/"
+aws s3 sync "$DATA/actuarial" "s3://$BRONZE/actuarial" --only-show-errors --no-progress
 echo "Uploaded to s3://$BRONZE (encrypted at rest with the pipeline KMS key)"

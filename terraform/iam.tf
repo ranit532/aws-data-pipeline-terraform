@@ -14,10 +14,11 @@ locals {
 
 data "aws_iam_policy_document" "assume" {
   for_each = {
-    lambda = "lambda.amazonaws.com"
-    glue   = "glue.amazonaws.com"
-    states = "states.amazonaws.com"
-    events = "events.amazonaws.com"
+    lambda    = "lambda.amazonaws.com"
+    glue      = "glue.amazonaws.com"
+    states    = "states.amazonaws.com"
+    events    = "events.amazonaws.com"
+    codebuild = "codebuild.amazonaws.com"
   }
 
   statement {
@@ -35,23 +36,31 @@ data "aws_iam_policy_document" "assume" {
 }
 
 ############################################
-# Lambda: YouTube ingestion
+# Lambda: policy admin feed (writes hourly batches to Bronze)
 ############################################
-resource "aws_iam_role" "ingestion" {
-  name               = "${local.lambda_names.ingestion}-role"
+resource "aws_iam_role" "policy_admin_feed" {
+  name               = "${local.lambda_names.policy_admin_feed}-role"
   assume_role_policy = data.aws_iam_policy_document.assume["lambda"].json
 }
 
-data "aws_iam_policy_document" "ingestion" {
+data "aws_iam_policy_document" "policy_admin_feed" {
   statement {
-    sid       = "WriteBronze"
-    actions   = ["s3:PutObject"]
-    resources = ["${local.bucket_arns.bronze}/youtube/*"]
+    sid       = "ReadReference"
+    actions   = ["s3:GetObject"]
+    resources = ["${local.bucket_arns.bronze}/${local.prefixes.reference}*"]
   }
   statement {
-    sid       = "ReadApiKey"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.youtube_api_key.arn]
+    sid     = "WriteFeedAndMarketData"
+    actions = ["s3:PutObject"]
+    resources = [
+      "${local.bucket_arns.bronze}/${local.prefixes.feed}*",
+      "${local.bucket_arns.bronze}/${local.prefixes.market}*",
+    ]
+  }
+  statement {
+    sid       = "ListBronze"
+    actions   = ["s3:ListBucket"]
+    resources = [local.bucket_arns.bronze]
   }
   statement {
     sid       = "Alerts"
@@ -66,18 +75,18 @@ data "aws_iam_policy_document" "ingestion" {
   statement {
     sid       = "Logs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${aws_cloudwatch_log_group.lambda["ingestion"].arn}:*"]
+    resources = ["${aws_cloudwatch_log_group.lambda["policy_admin_feed"].arn}:*"]
   }
 }
 
-resource "aws_iam_role_policy" "ingestion" {
+resource "aws_iam_role_policy" "policy_admin_feed" {
   name   = "inline"
-  role   = aws_iam_role.ingestion.id
-  policy = data.aws_iam_policy_document.ingestion.json
+  role   = aws_iam_role.policy_admin_feed.id
+  policy = data.aws_iam_policy_document.policy_admin_feed.json
 }
 
 ############################################
-# Lambda: reference JSON -> Silver Parquet
+# Lambda: valuation / market / reference JSON -> Silver Parquet
 ############################################
 resource "aws_iam_role" "json_to_parquet" {
   name               = "${local.lambda_names.json_to_parquet}-role"
@@ -91,14 +100,18 @@ data "aws_iam_policy_document" "json_to_parquet" {
     resources = [local.bucket_arns.bronze, local.bucket_arns.silver]
   }
   statement {
-    sid       = "ReadBronzeReference"
-    actions   = ["s3:GetObject"]
-    resources = ["${local.bucket_arns.bronze}/${local.prefixes.raw_reference}*"]
+    sid     = "ReadBronzeJson"
+    actions = ["s3:GetObject"]
+    resources = [
+      "${local.bucket_arns.bronze}/${local.prefixes.valuation}*",
+      "${local.bucket_arns.bronze}/${local.prefixes.market}*",
+      "${local.bucket_arns.bronze}/${local.prefixes.reference}*",
+    ]
   }
   statement {
-    sid       = "WriteSilverReference"
+    sid       = "WriteSilver"
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${local.bucket_arns.silver}/${local.prefixes.silver_reference}*"]
+    resources = ["${local.bucket_arns.silver}/${local.prefixes.silver}*"]
   }
   statement {
     sid = "GlueCatalogSilver"
@@ -241,6 +254,22 @@ data "aws_iam_policy_document" "sfn" {
     resources = [for j in aws_glue_job.this : j.arn]
   }
   statement {
+    sid       = "StartBronzeCrawler"
+    actions   = ["glue:StartCrawler", "glue:GetCrawler"]
+    resources = ["arn:${local.partition}:glue:${local.region}:${local.account_id}:crawler/${aws_glue_crawler.bronze_raw.name}"]
+  }
+  statement {
+    sid       = "RunDbtBuild"
+    actions   = ["codebuild:StartBuild", "codebuild:StopBuild", "codebuild:BatchGetBuilds"]
+    resources = [aws_codebuild_project.dbt.arn]
+  }
+  # startBuild.sync waits through a Step Functions-managed EventBridge rule.
+  statement {
+    sid       = "SyncIntegrationRule"
+    actions   = ["events:PutTargets", "events:PutRule", "events:DescribeRule"]
+    resources = ["arn:${local.partition}:events:${local.region}:${local.account_id}:rule/StepFunctionsGetEventForCodeBuildStartBuildRule"]
+  }
+  statement {
     sid       = "Alerts"
     actions   = ["sns:Publish"]
     resources = [aws_sns_topic.alerts.arn]
@@ -286,4 +315,78 @@ resource "aws_iam_role_policy" "events" {
   name   = "inline"
   role   = aws_iam_role.events.id
   policy = data.aws_iam_policy_document.events.json
+}
+
+############################################
+# CodeBuild: dbt builds the Gold layer on Athena
+############################################
+resource "aws_iam_role" "codebuild_dbt" {
+  name               = "${local.dbt_project_name}-role"
+  assume_role_policy = data.aws_iam_policy_document.assume["codebuild"].json
+}
+
+data "aws_iam_policy_document" "codebuild_dbt" {
+  statement {
+    sid       = "ReadDbtProject"
+    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
+    resources = ["${local.bucket_arns.script}/${local.prefixes.dbt_code}*"]
+  }
+  statement {
+    sid       = "ReadSilver"
+    actions   = ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"]
+    resources = [local.bucket_arns.silver, "${local.bucket_arns.silver}/*"]
+  }
+  statement {
+    sid       = "WriteGold"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:GetBucketLocation", "s3:AbortMultipartUpload"]
+    resources = [local.bucket_arns.gold, "${local.bucket_arns.gold}/*"]
+  }
+  statement {
+    sid       = "AthenaResults"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:ListBucket", "s3:GetBucketLocation", "s3:AbortMultipartUpload"]
+    resources = [local.bucket_arns.athena, "${local.bucket_arns.athena}/*"]
+  }
+  statement {
+    sid = "Athena"
+    actions = [
+      "athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults",
+      "athena:StopQueryExecution", "athena:GetWorkGroup", "athena:ListDataCatalogs",
+      "athena:GetDataCatalog", "athena:ListDatabases", "athena:GetDatabase", "athena:ListTableMetadata", "athena:GetTableMetadata",
+    ]
+    resources = [aws_athena_workgroup.pipeline.arn, "arn:${local.partition}:athena:${local.region}:${local.account_id}:datacatalog/*"]
+  }
+  statement {
+    sid = "GlueCatalogReadSilver"
+    actions = [
+      "glue:GetDatabase", "glue:GetDatabases", "glue:GetTable", "glue:GetTables",
+      "glue:GetPartition", "glue:GetPartitions", "glue:BatchGetPartition",
+    ]
+    resources = [local.glue_catalog_arn, local.glue_db_arns.silver, local.glue_table_arns.silver]
+  }
+  statement {
+    sid = "GlueCatalogWriteGold"
+    actions = [
+      "glue:GetDatabase", "glue:GetDatabases", "glue:GetTable", "glue:GetTables", "glue:CreateTable", "glue:UpdateTable",
+      "glue:DeleteTable", "glue:BatchDeleteTable", "glue:GetTableVersions", "glue:DeleteTableVersion",
+      "glue:BatchDeleteTableVersion", "glue:GetPartition", "glue:GetPartitions", "glue:BatchGetPartition",
+      "glue:CreatePartition", "glue:BatchCreatePartition", "glue:DeletePartition", "glue:BatchDeletePartition",
+    ]
+    resources = [local.glue_catalog_arn, local.glue_db_arns.gold, local.glue_table_arns.gold]
+  }
+  statement {
+    sid       = "Kms"
+    actions   = local.kms_use_actions
+    resources = [aws_kms_key.pipeline.arn]
+  }
+  statement {
+    sid       = "Logs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.codebuild_dbt.arn}:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "codebuild_dbt" {
+  name   = "inline"
+  role   = aws_iam_role.codebuild_dbt.id
+  policy = data.aws_iam_policy_document.codebuild_dbt.json
 }

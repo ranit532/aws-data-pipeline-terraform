@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 S = 3  # render scale: all coordinates below are in 1x units
-W, H = 1300, 715
+W, H = 1400, 745
 OUT = Path(__file__).resolve().parent / "architecture.png"
 
 spec = importlib.util.find_spec("diagrams")
@@ -39,6 +39,11 @@ ICON = {
     "kms": "aws/security/key-management-service.png",
     "secrets": "aws/security/secrets-manager.png",
     "cloudwatch": "aws/management/cloudwatch.png",
+    "codebuild": "aws/devtools/codebuild.png",
+    "eks": "aws/compute/elastic-kubernetes-service.png",
+    "ecr": "aws/compute/ec2-container-registry.png",
+    "dbt": "onprem/analytics/dbt.png",
+    "react": "programming/framework/react.png",
 }
 
 INK = (20, 20, 20)
@@ -118,11 +123,12 @@ def icon(name, cx, cy, label=None, size=48):
         text(cx, cy + size / 2 + 4, label, bg=None)
 
 
-def youtube(cx, cy, label):
-    d.rounded_rectangle(s(cx - 23, cy - 16, cx + 23, cy + 16), radius=9 * S,
-                        fill=(255, 0, 0))
-    d.polygon(s(cx - 7, cy - 9, cx - 7, cy + 9, cx + 10, cy), fill=WHITE)
-    text(cx, cy + 22, label)
+def agent(cx, cy, label):
+    """The data agent: a chat bubble in Claude's terracotta."""
+    d.rounded_rectangle(s(cx - 22, cy - 17, cx + 22, cy + 13), radius=8 * S, fill=(217, 119, 87))
+    d.polygon(s(cx - 10, cy + 12, cx - 2, cy + 12, cx - 12, cy + 21), fill=(217, 119, 87))
+    text(cx, cy - 2, "SQL", "bold", fill=WHITE, anchor="mm")
+    text(cx, cy + 26, label)
 
 
 def cylinder(cx, cy, label):
@@ -186,117 +192,127 @@ def box(cx, cy, w, h, title, sub=None, colours=TABLE):
 
 
 # ---------------------------------------------------------------- title
-text(W / 2, 12, "YouTube Trending Data Pipeline", "title")
+text(W / 2, 12, "Actuarial Data Platform: IFRS 17 & Solvency II", "title")
 
 # ------------------------------------------------- cross-cutting services
-panel(190, 46, 1110, 106)
+panel(215, 46, 1185, 106)
 for i, (ic, name, desc) in enumerate([
-    ("iam", "AWS IAM", "Roles and permissions"),
-    ("kms", "AWS KMS", "Encryption keys"),
-    ("secrets", "AWS Secrets Manager", "YouTube API key"),
+    ("iam", "AWS IAM", "Least-privilege roles"),
+    ("kms", "AWS KMS", "One CMK encrypts all"),
+    ("secrets", "AWS Secrets Manager", "Anthropic API key"),
     ("sns", "Amazon SNS", "Failure and success alerts"),
-    ("cloudwatch", "Amazon CloudWatch", "Logging and monitoring"),
+    ("cloudwatch", "Amazon CloudWatch", "Logs and metrics"),
 ]):
-    x = 215 + i * 182
+    x = 240 + i * 192
     icon(ic, x + 4, 76, size=38)
     text(x + 30, 64, name, "bold", anchor="la")
     text(x + 30, 80, desc, "small", anchor="la")
 
 # ------------------------------------------------------------- columns
-TOP, BOT = 125, 600
-panel(10, TOP, 215, BOT, "Data Sources")
-panel(230, TOP, 375, BOT, "Bronze Layer\n(raw data)", BRONZE)
-panel(390, TOP, 640, BOT, "Silver Layer\n(cleansed)", SILVER)
-panel(655, TOP, 800, BOT, "Data Quality\nGate")
-panel(815, TOP, 1120, BOT, "Gold Layer\n(business aggregations)", GOLD)
-panel(1135, TOP, 1290, BOT, "Analytics /\nConsumption")
+TOP, BOT = 125, 610
+panel(10, TOP, 225, BOT, "Data Sources")
+panel(240, TOP, 375, BOT, "Bronze Layer\n(raw data)", BRONZE)
+panel(390, TOP, 650, BOT, "Silver Layer\n(cleansed Parquet)", SILVER)
+panel(665, TOP, 800, BOT, "Data Quality\nGate")
+panel(815, TOP, 1135, BOT, "Gold Layer\n(dbt marts)", GOLD)
+panel(1150, TOP, 1390, BOT, "Analytics /\nConsumption")
 
 # Data sources
-youtube(52, 235, "YouTube\nData API")
-icon("lambda", 160, 235, "AWS Lambda\n(Ingestion)")
-cylinder(52, 375, "Kaggle\nDataset")
-terminal(160, 375, "Upload\nScript")
-icon("eventbridge", 112, 500, "Amazon EventBridge\n(6-hour schedule)")
-arrow(77, 235, 134, 235)
-arrow(72, 375, 136, 375)
+cylinder(55, 205, "Policy, claims\n& finance\nextracts")
+cylinder(55, 330, "Valuation engine\n(IFRS 17, SII)\n+ market data")
+terminal(170, 265, "Upload\nscript")
+arrow(75, 205, 112, 205, 112, 258, 146, 258)
+arrow(75, 330, 112, 330, 112, 272, 146, 272)
+cylinder(55, 445, "Policy admin\nsystem")
+icon("lambda", 170, 445, "AWS Lambda\n(hourly feed)")
+arrow(75, 445, 144, 445)
+icon("eventbridge", 117, 540, "Amazon EventBridge\n(6-hour schedule)", size=40)
 
 # Bronze
-icon("s3", 302, 320, "Amazon S3\n(Bronze)")
-icon("crawler", 302, 505, "AWS Glue\nCrawler")
-arrow(186, 235, 205, 235, 205, 310, 276, 310)
-arrow(184, 375, 205, 375, 205, 332, 276, 332)
-arrow(302, 375, 302, 479)
+icon("s3", 307, 330, "Amazon S3\n(Bronze)")
+icon("crawler", 307, 515, "AWS Glue\nCrawler")
+arrow(194, 265, 215, 265, 215, 318, 281, 318, label="CSV / JSON", at=(248, 307))
+arrow(196, 445, 215, 445, 215, 342, 281, 342, label="JSONL", at=(248, 354))
+arrow(307, 385, 307, 489, label="bronze.raw_*", at=(342, 440))
 
 # Silver
-icon("lambda", 455, 235, "AWS Lambda\n(Transformation)")
-parquet(590, 232, "Parquet")
-icon("glue", 455, 360, "AWS Glue\n(Cleansing\nETL)")
-parquet(590, 357, "Parquet")
-icon("s3", 505, 505, "Amazon S3\n(Silver)")
-icon("catalog", 595, 505, "AWS Glue\nData Catalog")
-arrow(328, 310, 382, 310, 382, 235, 429, 235)
-text(405, 213, "raw\nJSON", "small", anchor="mm")
-arrow(328, 332, 382, 332, 382, 360, 429, 360)
-text(408, 380, "CSV/\nJSON", "small", anchor="mm")
-arrow(481, 235, 562, 235, label="transforms", at=(522, 224))
-arrow(481, 360, 562, 360, label="transforms", at=(522, 349))
-arrow(590, 395, 590, 440, 505, 440, 505, 479, label="write", at=(548, 430))
-arrow(531, 505, 569, 505, label="register", at=(551, 492))
+icon("lambda", 455, 235, "AWS Lambda\n(valuation JSON)")
+parquet(595, 232, "Parquet")
+icon("glue", 455, 375, "AWS Glue Spark\n(extracts + feed,\ndedup, typing)")
+parquet(595, 372, "Parquet")
+icon("s3", 510, 525, "Amazon S3\n(Silver)")
+icon("catalog", 605, 525, "AWS Glue\nData Catalog")
+arrow(333, 318, 382, 318, 382, 235, 429, 235)
+text(407, 213, "JSON", "small", anchor="mm")
+arrow(333, 342, 382, 342, 382, 375, 429, 375)
+text(406, 389, "CSV +\nJSONL", "small", anchor="mm")
+arrow(481, 235, 567, 235, label="15 tables", at=(524, 224))
+arrow(481, 375, 567, 375, label="partitioned", at=(524, 364))
+arrow(595, 410, 595, 465, 510, 465, 510, 499, label="write", at=(553, 455))
+arrow(536, 525, 579, 525, label="register", at=(557, 512))
 
 # Data quality gate
-icon("lambda", 727, 235, "AWS Lambda\n(Validation)")
-icon("sns", 727, 505, "Amazon SNS\nfailure alert")
-arrow(616, 235, 701, 235)
-arrow(616, 360, 648, 360, 648, 235, head=False)
-arrow(727, 300, 727, 479)
-text(727, 395, "If checks fail\nfailure alert", "small", anchor="mm", bg=PANEL)
+icon("lambda", 732, 235, "AWS Lambda\n(DQ + actuarial\ncontrols)")
+icon("sns", 732, 515, "Amazon SNS\nfailure alert")
+arrow(621, 235, 706, 235)
+arrow(621, 375, 655, 375, 655, 235, head=False)
+arrow(732, 305, 732, 489)
+text(732, 405, "If checks fail:\nGold is not\nrefreshed", "small", anchor="mm", bg=PANEL)
 
 # Gold
-icon("glue", 848, 360, "AWS Glue\n(Aggregation\nETL)")
-arrow(753, 235, 808, 235, 808, 360, 822, 360)
-tables = ["trending_analytics", "channel_analytics", "category_analytics"]
-ty = [230, 300, 370]
-for t, y in zip(tables, ty):
-    box(985, y, 150, 34, t)
-arrow(874, 360, 892, 360, head=False)
-arrow(892, 230, 892, 370, head=False)
+icon("dbt", 870, 215, size=40)
+icon("codebuild", 870, 300, "AWS CodeBuild\n(dbt build\n+ tests)")
+arrow(758, 235, 790, 235, 790, 300, 844, 300)
+marts = ["fct_profit_before_tax", "fct_ifrs17_csm_rollforward", "fct_actual_vs_expected",
+         "fct_solvency_position", "fct_solvency_ratio_drivers"]
+ty = [200, 248, 296, 344, 392]
+for t, y in zip(marts, ty):
+    box(1025, y, 176, 34, t)
+arrow(896, 300, 917, 300, head=False)
+arrow(917, ty[0], 917, ty[-1], head=False)
 for y in ty:
-    arrow(892, y, 908, y)
-icon("s3", 950, 510, "Amazon S3\n(Gold)")
-icon("catalog", 1060, 510, "AWS Glue\nData Catalog")
-arrow(950, 387, 950, 484, label="aggregations", at=(995, 435))
-arrow(976, 510, 1034, 510, label="Parquet", at=(1005, 497))
+    arrow(917, y, 935, y)
+icon("s3", 975, 525, "Amazon S3\n(Gold)")
+icon("catalog", 1080, 525, "AWS Glue\nData Catalog")
+arrow(975, 409, 975, 499, label="Parquet", at=(1007, 452))
+arrow(1001, 525, 1054, 525, label="register", at=(1027, 512))
 
 # Analytics
-icon("athena", 1212, 255, "Amazon\nAthena")
-icon("quicksight", 1212, 425, "Amazon\nQuickSight")
+icon("athena", 1200, 296, "Amazon\nAthena")
 for y in ty:
-    arrow(1060, y, 1100, y, head=False)
-arrow(1100, 230, 1100, 370, head=False)
-arrow(1100, 300, 1150, 300, head=False)
-arrow(1150, 255, 1150, 425, head=False)
-arrow(1150, 255, 1186, 255, label="queries", at=(1168, 244))
-arrow(1150, 425, 1186, 425, label="queries", at=(1168, 414))
+    arrow(1113, y, 1140, y, head=False)
+arrow(1140, ty[0], 1140, ty[-1], head=False)
+arrow(1140, 296, 1174, 296)
+arrow(1226, 296, 1262, 296, head=False)
+arrow(1262, 205, 1262, 505, head=False)
+icon("quicksight", 1330, 205, "Amazon\nQuickSight", size=44)
+icon("eks", 1314, 340, size=40)
+icon("react", 1352, 340, size=30)
+text(1330, 364, "Amazon EKS\n(React dashboard)")
+agent(1330, 480, "Data agent\n(Claude)")
+arrow(1262, 205, 1305, 205)
+arrow(1262, 340, 1291, 340)
+arrow(1262, 480, 1305, 480)
 
 # --------------------------------------------- Step Functions orchestration
-d.rounded_rectangle(s(230, 620, 1120, 690), radius=6 * S, fill=(225, 225, 225))
-dashed(230, 620, 1120, 690, (110, 110, 110))
-icon("sfn", 160, 648, "AWS Step Functions", size=44)
-arrow(112, 562, 112, 648, 136, 648)
+d.rounded_rectangle(s(240, 630, 1390, 715), radius=6 * S, fill=(225, 225, 225))
+dashed(240, 630, 1390, 715, (110, 110, 110))
+icon("sfn", 165, 665, "AWS Step Functions", size=44)
+arrow(117, 596, 117, 665, 141, 665)
 steps = [
-    ("Ingestion", None, ((220, 238, 210), (110, 160, 90))),
+    ("Policy admin", "feed", ((220, 238, 210), (110, 160, 90))),
     ("Wait", None, (WHITE, (110, 110, 110))),
-    ("Silver transforms", "(parallel branches)", ((226, 232, 242), (110, 110, 140))),
-    ("Data Quality", "check", ((251, 228, 207), BRONZE[1])),
-    ("Gold", "aggregation", ((255, 236, 179), GOLD[1])),
+    ("Bronze \u2192 Silver", "Lambda \u2016 Glue \u2016 crawler", ((226, 232, 242), (110, 110, 140))),
+    ("Data quality", "gate", ((251, 228, 207), BRONZE[1])),
+    ("dbt Gold", "build + tests", ((255, 236, 179), GOLD[1])),
     ("SNS success", "notification", ((250, 220, 210), (190, 100, 80))),
 ]
-xs = [305 + i * 148 for i in range(len(steps))]
+xs = [318 + i * 200 for i in range(len(steps))]
 for x, (t, sub, col) in zip(xs, steps):
-    box(x, 655, 120, 40, t, sub, col)
-arrow(184, 648, 210, 648, 210, 655, 243, 655)
+    box(x, 672, 140, 42, t, sub, col)
+arrow(189, 665, 215, 665, 215, 672, 248, 672)
 for a, b in zip(xs, xs[1:]):
-    arrow(a + 60, 655, b - 62, 655)
+    arrow(a + 70, 672, b - 72, 672)
 
 img.save(OUT, optimize=True)
 print(f"wrote {OUT}")

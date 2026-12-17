@@ -1,12 +1,12 @@
 {
-  "Comment": "YouTube trending data pipeline: ingest -> bronze -> silver -> DQ gate -> gold",
-  "StartAt": "IngestFromYouTubeAPI",
+  "Comment": "Actuarial Data Platform: policy admin feed -> bronze -> silver -> DQ gate -> dbt gold (IFRS 17 / Solvency II)",
+  "StartAt": "IngestPolicyAdminFeed",
   "States": {
-    "IngestFromYouTubeAPI": {
+    "IngestPolicyAdminFeed": {
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke",
       "Parameters": {
-        "FunctionName": "${ingestion_lambda_arn}",
+        "FunctionName": "${policy_admin_feed_lambda_arn}",
         "Payload": {
           "triggered_by": "step_functions",
           "execution_id.$": "$$.Execution.Id"
@@ -31,45 +31,42 @@
     "WaitForS3Consistency": {
       "Type": "Wait",
       "Seconds": 10,
-      "Next": "ProcessInParallel"
+      "Next": "BronzeToSilver"
     },
 
-    "ProcessInParallel": {
+    "BronzeToSilver": {
       "Type": "Parallel",
-      "Comment": "Reference data (Lambda) and statistics (Glue) Bronze->Silver run side by side",
+      "Comment": "Valuation/market JSON (Lambda), policy & claims extracts + feed (Glue Spark) and the Bronze crawler run side by side",
       "Branches": [
         {
-          "StartAt": "TransformReferenceData",
+          "StartAt": "TransformValuationAndMarketData",
           "States": {
-            "TransformReferenceData": {
+            "TransformValuationAndMarketData": {
               "Type": "Task",
               "Resource": "arn:aws:states:::lambda:invoke",
               "Parameters": {
                 "FunctionName": "${json_to_parquet_lambda_arn}",
-                "Payload": {
-                  "triggered_by": "step_functions",
-                  "mode": "latest_per_region"
-                }
+                "Payload": { "triggered_by": "step_functions" }
               },
               "ResultSelector": { "Payload.$": "$.Payload" },
               "Retry": [
                 { "ErrorEquals": ["States.ALL"], "IntervalSeconds": 15, "MaxAttempts": 2, "BackoffRate": 2 }
               ],
-              "Next": "CheckReferenceResult"
+              "Next": "CheckValuationResult"
             },
-            "CheckReferenceResult": {
+            "CheckValuationResult": {
               "Type": "Choice",
               "Choices": [
-                { "Variable": "$.Payload.error_count", "NumericGreaterThan": 0, "Next": "ReferenceTransformFailed" }
+                { "Variable": "$.Payload.error_count", "NumericGreaterThan": 0, "Next": "ValuationTransformFailed" }
               ],
-              "Default": "ReferenceDone"
+              "Default": "ValuationDone"
             },
-            "ReferenceTransformFailed": {
+            "ValuationTransformFailed": {
               "Type": "Fail",
-              "Error": "ReferenceTransformError",
-              "Cause": "json_to_parquet reported one or more failed files"
+              "Error": "ValuationTransformError",
+              "Cause": "The valuation JSON to Parquet Lambda reported failed deliveries"
             },
-            "ReferenceDone": { "Type": "Succeed" }
+            "ValuationDone": { "Type": "Succeed" }
           }
         },
         {
@@ -85,6 +82,22 @@
               ],
               "End": true
             }
+          }
+        },
+        {
+          "StartAt": "CrawlBronzeExtracts",
+          "States": {
+            "CrawlBronzeExtracts": {
+              "Type": "Task",
+              "Comment": "Fire and forget: keeps bronze.raw_* tables current for ad-hoc Athena queries",
+              "Resource": "arn:aws:states:::aws-sdk:glue:startCrawler",
+              "Parameters": { "Name": "${bronze_crawler}" },
+              "Catch": [
+                { "ErrorEquals": ["Glue.CrawlerRunningException"], "ResultPath": null, "Next": "CrawlerAlreadyRunning" }
+              ],
+              "End": true
+            },
+            "CrawlerAlreadyRunning": { "Type": "Succeed" }
           }
         }
       ],
@@ -102,8 +115,7 @@
         "FunctionName": "${data_quality_lambda_arn}",
         "Payload": {
           "layer": "silver",
-          "database": "${silver_database}",
-          "tables": ["${statistics_table}", "${reference_table}"]
+          "database": "${silver_database}"
         }
       },
       "ResultSelector": { "Payload.$": "$.Payload" },
@@ -120,19 +132,20 @@
     "EvaluateDataQuality": {
       "Type": "Choice",
       "Choices": [
-        { "Variable": "$.dq_result.Payload.quality_passed", "BooleanEquals": true, "Next": "RunSilverToGoldGlueJob" }
+        { "Variable": "$.dq_result.Payload.quality_passed", "BooleanEquals": true, "Next": "BuildGoldWithDbt" }
       ],
       "Default": "NotifyDQFailure"
     },
 
-    "RunSilverToGoldGlueJob": {
+    "BuildGoldWithDbt": {
       "Type": "Task",
-      "Resource": "arn:aws:states:::glue:startJobRun.sync",
-      "Parameters": { "JobName": "${silver_to_gold_job}" },
-      "ResultSelector": { "JobRunId.$": "$.Id", "JobRunState.$": "$.JobRunState" },
-      "ResultPath": "$.glue_gold_result",
+      "Comment": "dbt build: IFRS 17, PBT and Solvency II marts on Athena, plus every dbt test",
+      "Resource": "arn:aws:states:::codebuild:startBuild.sync",
+      "Parameters": { "ProjectName": "${dbt_codebuild_project}" },
+      "ResultSelector": { "BuildId.$": "$.Build.Id", "BuildStatus.$": "$.Build.BuildStatus" },
+      "ResultPath": "$.dbt_result",
       "Retry": [
-        { "ErrorEquals": ["Glue.ConcurrentRunsExceededException", "Glue.AWSGlueException"], "IntervalSeconds": 60, "MaxAttempts": 2, "BackoffRate": 2 }
+        { "ErrorEquals": ["CodeBuild.AccountLimitExceededException"], "IntervalSeconds": 60, "MaxAttempts": 2, "BackoffRate": 2 }
       ],
       "Catch": [
         { "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyGoldFailure" }
@@ -145,8 +158,8 @@
       "Resource": "arn:aws:states:::sns:publish",
       "Parameters": {
         "TopicArn": "${sns_topic_arn}",
-        "Subject": "[YT Pipeline] Pipeline completed successfully",
-        "Message.$": "States.Format('Pipeline run {} completed. Bronze, Silver and Gold layers updated.', $$.Execution.Id)"
+        "Subject": "[Actuarial Platform] Pipeline completed successfully",
+        "Message.$": "States.Format('Run {} completed. Bronze, Silver and Gold (IFRS 17 / Solvency II marts) refreshed and tested.', $$.Execution.Id)"
       },
       "End": true
     },
@@ -156,7 +169,7 @@
       "Resource": "arn:aws:states:::sns:publish",
       "Parameters": {
         "TopicArn": "${sns_topic_arn}",
-        "Subject": "[YT Pipeline] FAILURE - ingestion step",
+        "Subject": "[Actuarial Platform] FAILURE - policy admin feed",
         "Message.$": "States.Format('Run {} failed: {}', $$.Execution.Id, States.JsonToString($.error))"
       },
       "ResultPath": null,
@@ -168,7 +181,7 @@
       "Resource": "arn:aws:states:::sns:publish",
       "Parameters": {
         "TopicArn": "${sns_topic_arn}",
-        "Subject": "[YT Pipeline] FAILURE - bronze to silver transform",
+        "Subject": "[Actuarial Platform] FAILURE - bronze to silver",
         "Message.$": "States.Format('Run {} failed: {}', $$.Execution.Id, States.JsonToString($.error))"
       },
       "ResultPath": null,
@@ -180,7 +193,7 @@
       "Resource": "arn:aws:states:::sns:publish",
       "Parameters": {
         "TopicArn": "${sns_topic_arn}",
-        "Subject": "[YT Pipeline] Data quality gate FAILED - gold not refreshed",
+        "Subject": "[Actuarial Platform] Data quality gate FAILED - gold not refreshed",
         "Message.$": "States.Format('Run {} DQ result: {}', $$.Execution.Id, States.JsonToString($.dq_result.Payload))"
       },
       "ResultPath": null,
@@ -192,8 +205,8 @@
       "Resource": "arn:aws:states:::sns:publish",
       "Parameters": {
         "TopicArn": "${sns_topic_arn}",
-        "Subject": "[YT Pipeline] FAILURE - silver to gold aggregation",
-        "Message.$": "States.Format('Run {} failed: {}', $$.Execution.Id, States.JsonToString($.error))"
+        "Subject": "[Actuarial Platform] FAILURE - dbt gold build or tests",
+        "Message.$": "States.Format('Run {} failed in dbt (see CodeBuild logs): {}', $$.Execution.Id, States.JsonToString($.error))"
       },
       "ResultPath": null,
       "Next": "PipelineFailed"

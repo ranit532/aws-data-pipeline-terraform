@@ -54,4 +54,40 @@ jobs:
         with:
           python-version: "3.12"
       - name: Byte-compile all sources
-        run: python -m compileall -q src
+        run: python -m compileall -q src agent dashboard/backend scripts
+
+  dbt:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dbt
+    env:
+      # dbt parse needs no AWS access; these only satisfy profiles.yml.
+      DBT_GOLD_DATABASE: gold
+      DBT_SILVER_DATABASE: silver
+      DBT_ATHENA_WORKGROUP: ci
+      DBT_S3_STAGING_DIR: s3://ci/staging/
+      DBT_S3_DATA_DIR: s3://ci/data/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: dbt parse (models, tests, semantic layer)
+        run: dbt parse --profiles-dir .
+
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/frontend/package-lock.json
+      - name: Type-check and build the React app
+        working-directory: dashboard/frontend
+        run: npm ci && npm run build
+      - name: Build the container image
+        run: docker build -f dashboard/Dockerfile -t actuarial-dashboard:ci .

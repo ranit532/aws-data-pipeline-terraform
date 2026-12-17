@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
 # Start one pipeline execution and wait for it to finish.
-# Usage: scripts/run_pipeline.sh [--crawl]   (--crawl also refreshes the bronze.raw_statistics table)
+#   policy admin feed -> Bronze -> Silver (Glue + Lambda, crawler) -> DQ gate -> dbt Gold
+# Usage: scripts/run_pipeline.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TF="terraform -chdir=$ROOT/terraform"
 SFN_ARN="$($TF output -raw state_machine_arn)"
-
-if [[ "${1:-}" == "--crawl" ]]; then
-  CRAWLER="$($TF output -raw bronze_crawler)"
-  echo "Starting crawler $CRAWLER (Athena exploration of raw CSV)"
-  aws glue start-crawler --name "$CRAWLER" || true
-fi
 
 EXEC_ARN="$(aws stepfunctions start-execution \
   --state-machine-arn "$SFN_ARN" \
@@ -26,5 +21,5 @@ while :; do
   sleep 30
 done
 
-[[ "$STATUS" == "SUCCEEDED" ]] || { echo "Pipeline did not succeed; see the Step Functions console and CloudWatch logs." >&2; exit 1; }
-echo "Done. Query the Gold tables in Athena workgroup: $($TF output -raw athena_workgroup)"
+[[ "$STATUS" == "SUCCEEDED" ]] || { echo "Pipeline did not succeed; see the Step Functions console, the SNS alert and CloudWatch logs." >&2; exit 1; }
+echo "Done. Gold marts are in Glue database $($TF output -json glue_databases | python3 -c 'import json,sys; print(json.load(sys.stdin)["gold"])') (Athena workgroup $($TF output -raw athena_workgroup))."

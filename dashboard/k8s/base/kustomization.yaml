@@ -1,0 +1,15 @@
+# Base manifests. scripts/deploy_dashboard.sh generates an overlay (git-ignored)
+# that sets the image, the Athena / Glue names and the allowed source CIDRs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: actuarial
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - deployment.yaml
+  - service.yaml
+  - pdb.yaml
+configMapGenerator:
+  - name: dashboard-config
+    literals:
+      - AWS_REGION=ap-south-1

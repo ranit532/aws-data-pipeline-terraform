@@ -22,7 +22,7 @@ variable "allowed_account_ids" {
 variable "project_name" {
   description = "Prefix for every resource name."
   type        = string
-  default     = "yt-data-pipeline"
+  default     = "actuarial-platform"
 
   validation {
     condition     = can(regex("^[a-z0-9-]{3,24}$", var.project_name))
@@ -50,16 +50,10 @@ variable "extra_tags" {
 ############################################
 # Data / pipeline behaviour
 ############################################
-variable "youtube_regions" {
-  description = "Region codes the ingestion Lambda pulls from the YouTube Data API."
-  type        = list(string)
-  default     = ["US", "GB", "CA", "DE", "FR", "IN", "JP", "KR", "MX", "RU"]
-}
-
-variable "processing_regions" {
-  description = "Region partitions (lower case) the Bronze->Silver Glue job processes. The Kaggle backfill for these regions is UTF-8 clean."
-  type        = list(string)
-  default     = ["ca", "gb", "us", "in"]
+variable "feed_scale" {
+  description = "Volume of each hourly policy admin feed batch (1.0 = roughly the policy count of the backfill, spread over a year)."
+  type        = number
+  default     = 1.0
 }
 
 variable "alert_email" {
@@ -91,6 +85,12 @@ variable "dq_max_null_percent" {
   description = "Data quality: maximum allowed null percentage in critical columns."
   type        = number
   default     = 5
+}
+
+variable "dq_freshness_hours" {
+  description = "Data quality: a Silver table fails if it was last processed longer ago than this."
+  type        = number
+  default     = 48
 }
 
 ############################################
@@ -131,15 +131,81 @@ variable "glue_worker_type" {
 }
 
 variable "glue_number_of_workers" {
-  description = "Glue workers per job (minimum 2)."
+  description = "Glue workers for the Bronze -> Silver job (minimum 2). 4 x G.1X handles the ~12M-row premium ledger in a few minutes."
   type        = number
-  default     = 2
+  default     = 4
 }
 
 variable "glue_timeout_minutes" {
-  description = "Hard timeout for each Glue job run (cost guard rail)."
+  description = "Hard timeout for the Glue job run (cost guard rail)."
   type        = number
-  default     = 30
+  default     = 60
+}
+
+variable "codebuild_compute_type" {
+  description = "CodeBuild compute type for the dbt build (dbt only sends SQL to Athena, so small is enough)."
+  type        = string
+  default     = "BUILD_GENERAL1_SMALL"
+}
+
+############################################
+# Optional: QuickSight
+############################################
+variable "enable_quicksight" {
+  description = <<-EOT
+    Create the QuickSight Athena data source and datasets over the Gold marts.
+    Needs a QuickSight subscription in the account first (console, one-time) and
+    quicksight_principal_arn. Off by default because QuickSight is billed per user.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "quicksight_principal_arn" {
+  description = "ARN of the QuickSight user or group that owns the data source and datasets, e.g. arn:aws:quicksight:<region>:<account>:user/default/<name>."
+  type        = string
+  default     = null
+}
+
+############################################
+# Optional: dashboard on EKS
+############################################
+variable "enable_dashboard" {
+  description = <<-EOT
+    Create the EKS Auto Mode cluster, VPC, ECR repository and IAM for the React
+    dashboard. Off by default: an EKS cluster and NAT gateway cost roughly
+    USD 0.20/hour even when idle. Deploy the app afterwards with `make dashboard-deploy`.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "eks_kubernetes_version" {
+  description = "Kubernetes version for the dashboard cluster."
+  type        = string
+  default     = "1.33"
+}
+
+variable "dashboard_allowed_cidrs" {
+  description = "CIDR ranges allowed to reach the dashboard load balancer and the EKS API endpoint. Set to your own IP (x.x.x.x/32)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.dashboard_allowed_cidrs : can(cidrhost(c, 0)) && c != "0.0.0.0/0"])
+    error_message = "dashboard_allowed_cidrs must be valid CIDRs and must not be 0.0.0.0/0."
+  }
+
+  validation {
+    condition     = !var.enable_dashboard || length(var.dashboard_allowed_cidrs) > 0
+    error_message = "Set dashboard_allowed_cidrs (e.g. your IP as x.x.x.x/32) when enable_dashboard = true."
+  }
+}
+
+variable "vpc_cidr" {
+  description = "CIDR of the dashboard VPC."
+  type        = string
+  default     = "10.40.0.0/16"
 }
 
 ############################################

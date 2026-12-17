@@ -33,28 +33,30 @@ locals {
 
   # S3 key prefixes (Hive-style partitions underneath)
   prefixes = {
-    raw_statistics_csv = "youtube/raw_statistics/"                # Kaggle CSV backfill: region=xx/
-    raw_statistics_api = "youtube/raw_statistics_api/"            # Live API JSON: region=xx/date=/hour=/
-    raw_reference      = "youtube/raw_statistics_reference_data/" # Category JSON: region=xx/
-    silver_statistics  = "youtube/statistics/"
-    silver_reference   = "youtube/reference_data/"
+    raw       = "actuarial/raw/"                # CSV extracts: <table>/entity=XX/[year=YYYY/]
+    feed      = "actuarial/feeds/policy_admin/" # hourly JSONL feed: entity=XX/date=/hour=/
+    valuation = "actuarial/valuation/"          # IFRS 17 + Solvency II engine output (JSON)
+    market    = "actuarial/market_data/"        # FX rates and yield curves (JSON)
+    reference = "actuarial/reference/"          # entities, products, policy id ranges (JSON)
+    silver    = "actuarial/"                    # Silver Parquet tables: actuarial/<table>/
+    dbt_gold  = "dbt/"                          # Gold tables written by dbt
+    dbt_code  = "dbt_project/"                  # dbt project zip read by CodeBuild
   }
 
-  silver_tables = {
-    statistics = "clean_statistics"
-    reference  = "clean_reference_data"
-  }
+  # Bronze CSV extracts the crawler catalogs for ad-hoc exploration in Athena.
+  raw_tables = ["policies", "premium_transactions", "claims", "claim_payments", "expenses"]
 
   lambda_names = {
-    ingestion       = "${local.name}-youtube-ingestion"
-    json_to_parquet = "${local.name}-json-to-parquet"
-    data_quality    = "${local.name}-data-quality"
+    policy_admin_feed = "${local.name}-policy-admin-feed"
+    json_to_parquet   = "${local.name}-valuation-json-to-parquet"
+    data_quality      = "${local.name}-data-quality"
   }
 
   glue_job_names = {
     bronze_to_silver = "${local.name}-bronze-to-silver"
-    silver_to_gold   = "${local.name}-silver-to-gold"
   }
+
+  dbt_project_name = "${local.name}-dbt-gold"
 
   aws_sdk_pandas_layer_arn = coalesce(
     var.aws_sdk_pandas_layer_arn,

@@ -3,44 +3,45 @@
 ############################################
 locals {
   lambdas = {
-    ingestion = {
-      name        = local.lambda_names.ingestion
-      source_dir  = "${path.module}/../src/lambdas/youtube_ingestion"
-      role_arn    = aws_iam_role.ingestion.arn
+    policy_admin_feed = {
+      name        = local.lambda_names.policy_admin_feed
+      source_dir  = "${path.module}/../src/lambdas/policy_admin_feed"
+      role_arn    = aws_iam_role.policy_admin_feed.arn
       timeout     = 300
-      memory_size = 256
+      memory_size = 1024
       layers      = []
       environment = {
-        S3_BUCKET_BRONZE      = aws_s3_bucket.this["bronze"].id
-        RAW_STATISTICS_PREFIX = local.prefixes.raw_statistics_api
-        RAW_REFERENCE_PREFIX  = local.prefixes.raw_reference
-        YOUTUBE_REGIONS       = join(",", var.youtube_regions)
-        YOUTUBE_API_SECRET_ID = aws_secretsmanager_secret.youtube_api_key.arn
-        SNS_ALERT_TOPIC_ARN   = aws_sns_topic.alerts.arn
+        S3_BUCKET_BRONZE    = aws_s3_bucket.this["bronze"].id
+        FEED_PREFIX         = local.prefixes.feed
+        MARKET_DATA_PREFIX  = local.prefixes.market
+        REFERENCE_PREFIX    = local.prefixes.reference
+        FEED_SCALE          = tostring(var.feed_scale)
+        SNS_ALERT_TOPIC_ARN = aws_sns_topic.alerts.arn
       }
     }
     json_to_parquet = {
       name        = local.lambda_names.json_to_parquet
-      source_dir  = "${path.module}/../src/lambdas/json_to_parquet"
+      source_dir  = "${path.module}/../src/lambdas/actuarial_json_to_parquet"
       role_arn    = aws_iam_role.json_to_parquet.arn
-      timeout     = 300
-      memory_size = 512
+      timeout     = 900
+      memory_size = 3008
       layers      = [local.aws_sdk_pandas_layer_arn]
       environment = {
-        S3_BUCKET_BRONZE     = aws_s3_bucket.this["bronze"].id
-        RAW_REFERENCE_PREFIX = local.prefixes.raw_reference
-        S3_BUCKET_SILVER     = aws_s3_bucket.this["silver"].id
-        SILVER_PREFIX        = local.prefixes.silver_reference
-        GLUE_DB_SILVER       = aws_glue_catalog_database.this["silver"].name
-        GLUE_TABLE_REFERENCE = local.silver_tables.reference
-        SNS_ALERT_TOPIC_ARN  = aws_sns_topic.alerts.arn
+        S3_BUCKET_BRONZE    = aws_s3_bucket.this["bronze"].id
+        VALUATION_PREFIX    = local.prefixes.valuation
+        MARKET_DATA_PREFIX  = local.prefixes.market
+        REFERENCE_PREFIX    = local.prefixes.reference
+        S3_BUCKET_SILVER    = aws_s3_bucket.this["silver"].id
+        SILVER_PREFIX       = local.prefixes.silver
+        GLUE_DB_SILVER      = aws_glue_catalog_database.this["silver"].name
+        SNS_ALERT_TOPIC_ARN = aws_sns_topic.alerts.arn
       }
     }
     data_quality = {
       name        = local.lambda_names.data_quality
       source_dir  = "${path.module}/../src/lambdas/data_quality"
       role_arn    = aws_iam_role.data_quality.arn
-      timeout     = 300
+      timeout     = 600
       memory_size = 512
       layers      = [local.aws_sdk_pandas_layer_arn]
       environment = {
@@ -48,6 +49,7 @@ locals {
         GLUE_DB_SILVER      = aws_glue_catalog_database.this["silver"].name
         DQ_MIN_ROW_COUNT    = tostring(var.dq_min_row_count)
         DQ_MAX_NULL_PERCENT = tostring(var.dq_max_null_percent)
+        DQ_FRESHNESS_HOURS  = tostring(var.dq_freshness_hours)
         SNS_ALERT_TOPIC_ARN = aws_sns_topic.alerts.arn
       }
     }
@@ -94,7 +96,7 @@ resource "aws_lambda_function" "this" {
   }
 
   depends_on = [
-    aws_iam_role_policy.ingestion,
+    aws_iam_role_policy.policy_admin_feed,
     aws_iam_role_policy.json_to_parquet,
     aws_iam_role_policy.data_quality,
   ]

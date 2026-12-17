@@ -1,0 +1,9 @@
+version: 2
+models:
+  - name: metricflow_time_spine
+    description: One row per day, 2020 to 2029. Used by the semantic layer for time-based metrics.
+    time_spine:
+      standard_granularity_column: date_day
+    columns:
+      - name: date_day
+        granularity: day

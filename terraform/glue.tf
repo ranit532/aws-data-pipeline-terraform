@@ -7,20 +7,29 @@ resource "aws_glue_catalog_database" "this" {
   description = "${title(each.key)} layer of ${local.name}"
 }
 
-# Crawler exposes the raw Kaggle CSV backfill as bronze.raw_statistics so it can be
-# explored in Athena. The Bronze->Silver job reads S3 directly and doesn't depend on it.
-resource "aws_glue_crawler" "bronze_raw_statistics" {
-  name          = "${local.name}-bronze-raw-statistics"
+# The crawler catalogs the raw CSV extracts as bronze.raw_<table> so analysts can
+# query Bronze in Athena (reconciliations, lineage checks). It runs in parallel with
+# the Bronze -> Silver job; the job reads S3 directly and doesn't depend on it.
+resource "aws_glue_crawler" "bronze_raw" {
+  name          = "${local.name}-bronze-raw-extracts"
   role          = aws_iam_role.glue.arn
   database_name = aws_glue_catalog_database.this["bronze"].name
+  table_prefix  = "raw_"
 
-  s3_target {
-    path = "s3://${aws_s3_bucket.this["bronze"].id}/${local.prefixes.raw_statistics_csv}"
+  dynamic "s3_target" {
+    for_each = local.raw_tables
+    content {
+      path = "s3://${aws_s3_bucket.this["bronze"].id}/${local.prefixes.raw}${s3_target.value}/"
+    }
   }
 
   schema_change_policy {
     update_behavior = "UPDATE_IN_DATABASE"
     delete_behavior = "LOG"
+  }
+
+  recrawl_policy {
+    recrawl_behavior = "CRAWL_NEW_FOLDERS_ONLY"
   }
 
   configuration = jsonencode({
@@ -46,24 +55,12 @@ locals {
     bronze_to_silver = {
       script = aws_s3_object.glue_scripts["bronze_to_silver"]
       args = {
-        "--bronze_bucket"      = aws_s3_bucket.this["bronze"].id
-        "--raw_csv_prefix"     = local.prefixes.raw_statistics_csv
-        "--raw_api_prefix"     = local.prefixes.raw_statistics_api
-        "--processing_regions" = join(",", var.processing_regions)
-        "--silver_bucket"      = aws_s3_bucket.this["silver"].id
-        "--silver_prefix"      = local.prefixes.silver_statistics
-        "--silver_database"    = aws_glue_catalog_database.this["silver"].name
-        "--silver_table"       = local.silver_tables.statistics
-      }
-    }
-    silver_to_gold = {
-      script = aws_s3_object.glue_scripts["silver_to_gold"]
-      args = {
-        "--silver_database"  = aws_glue_catalog_database.this["silver"].name
-        "--statistics_table" = local.silver_tables.statistics
-        "--reference_table"  = local.silver_tables.reference
-        "--gold_bucket"      = aws_s3_bucket.this["gold"].id
-        "--gold_database"    = aws_glue_catalog_database.this["gold"].name
+        "--bronze_bucket"   = aws_s3_bucket.this["bronze"].id
+        "--raw_prefix"      = local.prefixes.raw
+        "--feed_prefix"     = local.prefixes.feed
+        "--silver_bucket"   = aws_s3_bucket.this["silver"].id
+        "--silver_prefix"   = local.prefixes.silver
+        "--silver_database" = aws_glue_catalog_database.this["silver"].name
       }
     }
   }

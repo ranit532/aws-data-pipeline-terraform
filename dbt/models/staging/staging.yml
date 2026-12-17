@@ -1,0 +1,39 @@
+version: 2
+models:
+  - name: stg_policies
+    columns:
+      - name: policy_id
+        tests: [unique, not_null]
+      - name: profitability_group
+        tests:
+          - accepted_values:
+              arguments: {values: ['ONEROUS', 'NO_SIGNIFICANT_RISK', 'OTHER']}
+  - name: stg_premium_transactions
+    columns:
+      - name: transaction_id
+        tests: [unique, not_null]
+      - name: transaction_type
+        tests:
+          - accepted_values:
+              arguments: {values: ['WRITTEN', 'COLLECTED', 'REVERSAL']}
+      - name: policy_id
+        tests:
+          - relationships:
+              arguments: {to: ref('stg_policies'), field: policy_id}
+              config: {severity: warn}
+  - name: stg_claims
+    columns:
+      - name: claim_id
+        tests: [unique, not_null]
+  - name: stg_claim_payments
+    columns:
+      - name: payment_id
+        tests: [unique, not_null]
+      - name: payment_type
+        tests:
+          - accepted_values:
+              arguments: {values: ['INDEMNITY', 'DEATH', 'SURRENDER', 'DISABILITY', 'ANNUITY', 'RECOVERY', 'EXPENSE']}
+  - name: stg_expenses
+    columns:
+      - name: expense_id
+        tests: [unique, not_null]

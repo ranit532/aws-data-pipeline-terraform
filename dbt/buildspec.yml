@@ -1,0 +1,18 @@
+# Run by the CodeBuild project in terraform/codebuild.tf. AWS_REGION and the
+# DBT_* variables are set by CodeBuild; credentials come from its service role.
+version: 0.2
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - pip install --quiet --upgrade pip
+      - pip install --quiet -r requirements.txt
+  build:
+    commands:
+      - dbt --version
+      - dbt build --profiles-dir .
+  post_build:
+    commands:
+      - echo "dbt build finished with status $CODEBUILD_BUILD_SUCCEEDING"

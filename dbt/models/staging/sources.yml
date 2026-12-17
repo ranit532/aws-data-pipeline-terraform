@@ -1,0 +1,38 @@
+# SOURCES: the Silver tables written by the Glue job and the Lambdas.
+version: 2
+sources:
+  - name: silver
+    database: awsdatacatalog
+    schema: "{{ env_var('DBT_SILVER_DATABASE') }}"
+    description: Cleansed, typed Silver tables. Amounts are in each entity's local currency.
+    tables:
+      - name: policies
+        description: One row per policy (policy admin extract + feed). annual_premium holds the single premium for SINGLE-pay annuities.
+      - name: premium_transactions
+        description: Premium ledger. WRITTEN, COLLECTED and REVERSAL rows describe the same premium, so never sum every row.
+      - name: claims
+        description: One row per claim with the latest status, case reserve and paid to date.
+      - name: claim_payments
+        description: Claim payments. SURRENDER payments are investment components; EXPENSE rows are claims-handling fees.
+      - name: expenses
+        description: Monthly expense ledger by entity, product and expense type.
+      - name: ifrs17_measurement
+        description: Valuation engine output, one row per group of contracts and quarter (BEL, RA, CSM, loss component).
+      - name: entity_financials
+        description: Entity-level P&L items per quarter (investment income, reinsurance, other income).
+      - name: sii_own_funds
+        description: Solvency II own-funds items with their tier. Not yet limited by the tiering rules.
+      - name: sii_scr
+        description: Standard formula SCR by module and sub-module, including diversification and loss-absorbing adjustments.
+      - name: sii_mcr_inputs
+        description: Linear MCR and the absolute floor (AMCR) per entity and quarter.
+      - name: sii_own_funds_movements
+        description: Analysis of change of total own funds per quarter, by driver.
+      - name: fx_rates
+        description: Daily FX rates into GBP.
+      - name: yield_curves
+        description: Month-end risk-free spot rates by currency and tenor.
+      - name: ref_entities
+        description: Legal entities (Solvency II undertakings).
+      - name: ref_products
+        description: Products with their IFRS 17 measurement model.

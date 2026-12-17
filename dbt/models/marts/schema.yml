@@ -1,0 +1,138 @@
+# BUSINESS DEFINITIONS for the Gold layer. The dashboard and the data agent read
+# this file: every rule an analyst would otherwise have to know is written here.
+version: 2
+
+models:
+  - name: dim_entity
+    description: Legal entities (Solvency II undertakings). local_currency is the currency every non-_gbp amount is in.
+    columns:
+      - name: entity_code
+        tests: [unique, not_null]
+
+  - name: dim_product
+    description: Products and their IFRS 17 measurement model (GMM, VFA or PAA).
+    columns:
+      - name: product_code
+        tests: [unique, not_null]
+
+  - name: dim_group_of_contracts
+    description: >
+      IFRS 17 groups of contracts (unit of account): entity x product x annual cohort x
+      profitability group. Onerous groups carry a loss component instead of a CSM.
+    columns:
+      - name: group_of_contracts_id
+        tests: [unique, not_null]
+
+  - name: dim_quarter
+    description: Reporting quarters with valuation results (quarter_end_date is the valuation date).
+    columns:
+      - name: reporting_quarter
+        tests: [unique, not_null]
+
+  - name: fct_ifrs17_csm_rollforward
+    description: >
+      Movement of the contractual service margin (CSM), risk adjustment (RA) and loss
+      component (LC) per group of contracts and quarter. CSM closing = opening + new
+      business + interest accretion + changes in estimates - release. The CSM is the
+      unearned profit; the release is the profit recognised in the quarter. Amounts
+      without a suffix are local currency; *_gbp columns use the quarter's CLOSING
+      FX rate because these are balance-sheet amounts. To total across entities, sum
+      the _gbp columns, never the local ones.
+    columns:
+      - name: group_of_contracts_id
+        tests: [not_null]
+      - name: reporting_quarter
+        tests: [not_null]
+      - name: csm_closing
+        description: CSM at quarter end, local currency. Never negative.
+      - name: csm_release
+        description: CSM recognised in insurance revenue in the quarter (positive = profit released).
+      - name: csm_rollforward_difference
+        description: Control - must be zero within rounding.
+    tests:
+      - unique_combination: &goc_quarter
+          arguments: {columns: ['group_of_contracts_id', 'reporting_quarter']}
+
+  - name: fct_ifrs17_insurance_service_result
+    description: >
+      IFRS 17 insurance service result per group of contracts and quarter.
+      Insurance revenue (GMM/VFA) = expected claims + expected expenses - LC release
+      + RA release + CSM release; for PAA it is the earned premium. Insurance service
+      expenses = actual claims (excluding SURRENDER payments, which are investment
+      components, and EXPENSE fees) + change in LIC (PAA) + allocated attributable
+      expenses + onerous losses. Premiums received are NOT revenue under IFRS 17.
+      *_gbp columns use the quarter's AVERAGE FX rate (P&L amounts).
+    columns:
+      - name: insurance_revenue
+      - name: insurance_service_expenses
+      - name: insurance_service_result
+        description: insurance_revenue - insurance_service_expenses.
+    tests:
+      - unique_combination: *goc_quarter
+
+  - name: fct_actual_vs_expected
+    description: >
+      Actual versus expected cash flows per group of contracts and quarter. Expected
+      values come from the valuation engine; actuals from the ledgers. Premium actuals
+      are CASH (COLLECTED + REVERSAL rows), never WRITTEN. Claims actuals exclude
+      surrenders, which are compared separately as investment components. variance =
+      actual - expected: positive claims or expense variances are adverse (lower profit),
+      positive premium variances are favourable. claims_ae_ratio = actual / expected
+      claims. GBP at AVERAGE rate.
+    tests:
+      - unique_combination: *goc_quarter
+
+  - name: fct_profit_before_tax
+    description: >
+      Profit before tax (PBT) per entity and quarter, IFRS 17 basis:
+      insurance service result + net reinsurance result (recoveries - premiums ceded)
+      + investment income - insurance finance expense + other income
+      - non-attributable expenses (OVERHEAD) = profit_before_tax. Use
+      profit_before_tax_gbp to compare or total entities (AVERAGE FX rate).
+    columns:
+      - name: profit_before_tax
+        description: Local currency.
+      - name: profit_before_tax_gbp
+        description: GBP at the quarter's average rate. The group PBT is the sum of this column.
+    tests:
+      - unique_combination: &entity_quarter
+          arguments: {columns: ['entity_code', 'reporting_quarter']}
+
+  - name: fct_solvency_position
+    description: >
+      Solvency II position per entity and quarter. solvency_ratio = ELIGIBLE own funds
+      / SCR, after the tiering limits (restricted Tier 1 <= 25% of unrestricted Tier 1;
+      Tier 3 <= 15% of SCR; Tier 2 + Tier 3 <= 50% of SCR). solvency_ratio_before_tiering
+      divides TOTAL own funds and overstates the ratio; it is shown only to explain the
+      difference (tiering_restriction). MCR = max(min(linear MCR, 45% SCR), 25% SCR,
+      absolute floor). Ratios are fractions (1.75 = 175%). Group totals must be computed
+      from the _gbp columns (CLOSING FX rate); never average entity ratios.
+    columns:
+      - name: solvency_ratio
+        tests: [not_null]
+      - name: scr
+        tests: [not_null]
+    tests:
+      - unique_combination: *entity_quarter
+
+  - name: fct_scr_breakdown
+    description: >
+      Standard formula SCR by module and sub-module. Diversification rows
+      (INTRA_MODULE_DIVERSIFICATION, BSCR_DIVERSIFICATION) and loss-absorbing
+      ADJUSTMENTS are negative; summing every row of an entity-quarter gives the SCR.
+      is_gross_risk_charge marks the undiversified risk charges.
+
+  - name: fct_own_funds_movement
+    description: >
+      Analysis of change of total own funds by driver per entity and quarter
+      (operating capital generation, new business strain, economic variance,
+      assumption and model changes, capital issuance, dividends, tax and other).
+      opening_own_funds + sum(amount) = closing_own_funds.
+
+  - name: fct_solvency_ratio_drivers
+    description: >
+      Additive decomposition of the quarter-on-quarter change in solvency ratio,
+      in ratio points (0.05 = 5 percentage points). Each own-funds driver contributes
+      amount / closing SCR; TIERING_LIMITS is the effect of the eligibility limits;
+      SCR_CHANGE is the effect of the change in SCR. The impacts of one entity-quarter
+      sum to closing_solvency_ratio - opening_solvency_ratio.

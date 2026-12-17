@@ -1,0 +1,15 @@
+# Internet-facing NLB provisioned by EKS Auto Mode, reachable only from
+# loadBalancerSourceRanges (set from dashboard_allowed_cidrs by the deploy script).
+apiVersion: v1
+kind: Service
+metadata:
+  name: dashboard
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+spec:
+  type: LoadBalancer
+  loadBalancerClass: eks.amazonaws.com/nlb
+  loadBalancerSourceRanges: ["127.0.0.1/32"]
+  selector: {app: dashboard}
+  ports:
+    - {name: http, port: 80, targetPort: http}
