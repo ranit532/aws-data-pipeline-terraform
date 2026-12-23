@@ -70,3 +70,6 @@ venv/
 .DS_Store
 .idea/
 .vscode/
+
+# Personal VS Code workspace files
+*.code-workspace
