@@ -14,6 +14,7 @@ resource "aws_s3_bucket_notification" "bronze_eventbridge" {
 resource "aws_cloudwatch_event_rule" "upload" {
   name        = "${local.name}-upload-landed"
   description = "Starts ${aws_sfn_state_machine.pipeline.name} when a file lands in the Bronze landing zone"
+  state       = var.pipeline_paused ? "DISABLED" : "ENABLED" # paused: uploads wait in landing/
   event_pattern = jsonencode({
     source        = ["aws.s3"]
     "detail-type" = ["Object Created"]

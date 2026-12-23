@@ -37,7 +37,7 @@ resource "aws_cloudwatch_event_rule" "schedule" {
   name                = "${local.name}-schedule"
   description         = "Runs ${aws_sfn_state_machine.pipeline.name} on a schedule"
   schedule_expression = var.schedule_expression
-  state               = var.enable_schedule ? "ENABLED" : "DISABLED"
+  state               = var.enable_schedule && !var.pipeline_paused ? "ENABLED" : "DISABLED"
 }
 
 resource "aws_cloudwatch_event_target" "schedule" {

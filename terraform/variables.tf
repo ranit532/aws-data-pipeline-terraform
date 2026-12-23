@@ -252,3 +252,9 @@ variable "dashboard_running" {
   type        = bool
   default     = true
 }
+
+variable "pipeline_paused" {
+  description = "Pause switch for the pipeline triggers (schedule and upload rule). Set by scripts/pause.sh and scripts/start.sh through runtime.auto.tfvars."
+  type        = bool
+  default     = false
+}

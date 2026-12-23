@@ -10,7 +10,7 @@ PY    ?= python3
 
 .PHONY: help whoami init fmt validate plan apply destroy outputs seed run gold \
         dbt-env dbt-build agent-env agent-check api-key dashboard-local dashboard-deploy \
-        up down status
+        start pause status up down
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -74,11 +74,14 @@ dashboard-local: ## run the dashboard on this machine against the deployed AWS p
 dashboard-deploy: ## build the image and deploy to EKS, all in AWS CodeBuild (needs enable_dashboard = true)
 	scripts/deploy_dashboard.sh
 
-up: ## start of day: create EKS, VPC and NAT, deploy the dashboard, print its URL (~20-25 min)
-	scripts/platform.sh up
+start: ## start the platform: pipeline triggers on, EKS dashboard up, prints the URL (~20-25 min)
+	scripts/start.sh
 
-down: ## end of day: remove the dashboard, its load balancer, EKS, VPC and NAT; data platform stays (~15 min)
-	scripts/platform.sh down
+pause: ## pause everything that costs money: running work, triggers, EKS stack; data is kept (~15 min)
+	scripts/pause.sh
 
-status: ## is the dashboard stack running, its URL, and rough hourly cost
+up: start
+down: pause
+
+status: ## what is on (triggers, runs, EKS), the dashboard URL and the hourly cost
 	scripts/platform.sh status

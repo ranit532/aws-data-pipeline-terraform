@@ -196,15 +196,20 @@ make dashboard-deploy   # CodeBuild: builds the image, pushes to ECR, deploys to
 
 The deploy job runs inside the VPC and reaches the Kubernetes API through its private endpoint. The image tag is the build number (ECR tags are immutable). After changing the dashboard code, run `make plan apply` (it re-uploads the source), then `make dashboard-deploy`.
 
-#### Day/night switch: stop paying for EKS when you're not using it
+#### Start and pause: pay nothing when you're not using it
 
 ```bash
-make up       # start of day: creates EKS, VPC and NAT, deploys the dashboard, prints the URL (~20-25 min)
-make status   # is it running, the URL, rough hourly cost
-make down     # end of day: removes the dashboard, its load balancer, EKS, VPC and NAT (~15 min)
+make pause    # stop all spend (~15 min); data and code are kept
+make start    # bring everything back and print the dashboard URL (~20-25 min)
+make status   # what is on, the URL, the hourly cost
 ```
 
-`make down` removes only what costs money while idle. The data platform (S3 data, Glue, Lambda, Athena, Step Functions, SNS, dbt) stays up: uploads, pipeline runs and `make dashboard-local` keep working, and the image repository and IAM roles are kept for the next `make up`. The load balancer's address changes on every `make up`, so use the URL it prints. The switch position is saved in `terraform/runtime.auto.tfvars` (git-ignored), so a later `make apply` doesn't undo it.
+The same commands are available as `scripts/pause.sh` and `scripts/start.sh`.
+
+- **Pause** stops running pipeline work (Step Functions, Glue, CodeBuild), switches off the schedule and upload triggers (files uploaded while paused wait in `landing/`), deletes the dashboard so AWS removes its load balancer, and removes the EKS cluster, its nodes, the VPC and the NAT gateway.
+- **Kept while paused:** all S3 data, the Glue catalog, Lambda code, IAM roles and the dashboard images. You pay only for storage and the fixed KMS key and secret, about $2-3 a month at this data volume.
+- **Start** switches the triggers back on, recreates the EKS stack and deploys the dashboard. `scripts/start.sh --no-dashboard` turns on only the pipeline (no EKS); use `make dashboard-local` for the UI then.
+- The load balancer's address changes on every start, so use the URL it prints. The switch position is saved in `terraform/runtime.auto.tfvars` (git-ignored), so a later `make apply` doesn't undo it.
 
 ### 7. Optional: QuickSight
 Subscribe to QuickSight in the console once. Then set `enable_quicksight = true` and `quicksight_principal_arn`, and apply. The datasets query the Gold marts directly, so they always show the latest dbt build.
@@ -249,7 +254,7 @@ Each pipeline run costs well under $1:
 
 Fixed monthly costs are the KMS key (about $1) and the secret (about $0.40). The schedule is **off** by default.
 
-The optional EKS dashboard costs roughly **$0.25 to $0.35/hour** while it's up (EKS control plane, Auto Mode nodes, NAT gateway, load balancer), about $6 to $8 a day if left on. Run `make down` at the end of the day; with it down, the hourly cost is zero. QuickSight is billed per user.
+The optional EKS dashboard costs roughly **$0.25 to $0.35/hour** while it's up (EKS control plane, Auto Mode nodes, NAT gateway, load balancer), about $6 to $8 a day if left on. Run `make pause` when you're done; while paused, the hourly cost is zero. QuickSight is billed per user.
 
 ---
 
