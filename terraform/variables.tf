@@ -187,9 +187,9 @@ variable "enable_dashboard" {
 }
 
 variable "eks_kubernetes_version" {
-  description = "Kubernetes version for the dashboard cluster."
+  description = "Kubernetes version for the dashboard cluster. Keep it in EKS standard support: a version in extended support adds US$0.60/hour per cluster (check with: aws eks describe-cluster-versions)."
   type        = string
-  default     = "1.33"
+  default     = "1.37"
 }
 
 variable "dashboard_allowed_cidrs" {

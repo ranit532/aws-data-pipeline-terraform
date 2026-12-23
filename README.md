@@ -254,7 +254,7 @@ Each pipeline run costs well under $1:
 
 Fixed monthly costs are the KMS key (about $1) and the secret (about $0.40). The schedule is **off** by default.
 
-The optional EKS dashboard costs roughly **$0.25 to $0.35/hour** while it's up (EKS control plane, Auto Mode nodes, NAT gateway, load balancer), about $6 to $8 a day if left on. Run `make pause` when you're done; while paused, the hourly cost is zero. QuickSight is billed per user.
+Keep `eks_kubernetes_version` in EKS standard support: a version in extended support adds $0.60/hour. The optional EKS dashboard costs roughly **$0.25 to $0.35/hour** while it's up (EKS control plane, Auto Mode nodes, NAT gateway, load balancer), about $6 to $8 a day if left on. Run `make pause` when you're done; while paused, the hourly cost is zero. QuickSight is billed per user.
 
 ---
 
