@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 S = 3  # render scale: all coordinates below are in 1x units
-W, H = 1400, 745
+W, H = 1520, 745
 OUT = Path(__file__).resolve().parent / "architecture.png"
 
 spec = importlib.util.find_spec("diagrams")
@@ -53,7 +53,8 @@ PANEL = (238, 238, 238)
 BRONZE = ((250, 226, 205), (222, 150, 80))
 SILVER = ((220, 230, 246), (95, 125, 185))
 GOLD = ((255, 242, 204), (215, 180, 60))
-TABLE = ((255, 236, 179), (200, 165, 60))
+TABLE = ((255, 236, 179), (200, 165, 60))   # fact tables
+DIM = ((255, 251, 240), (200, 165, 60))     # dimension tables
 
 
 def _font(bold: bool, size: float) -> ImageFont.FreeTypeFont:
@@ -180,7 +181,7 @@ def arrow(*pts, label=None, at=None, colour=LINE, head=True, font="small"):
         text(at[0], at[1], label, font, anchor="mm", fill=colour)
 
 
-def box(cx, cy, w, h, title, sub=None, colours=TABLE):
+def box(cx, cy, w, h, title, sub=None, colours=TABLE, font="bold"):
     fill, edge = colours
     d.rounded_rectangle(s(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2),
                         radius=4 * S, fill=fill, outline=edge, width=int(1.3 * S))
@@ -188,14 +189,14 @@ def box(cx, cy, w, h, title, sub=None, colours=TABLE):
         text(cx, cy - 7, title, "bold", anchor="mm")
         text(cx, cy + 8, sub, "small", anchor="mm")
     else:
-        text(cx, cy, title, "bold", anchor="mm")
+        text(cx, cy, title, font, anchor="mm")
 
 
 # ---------------------------------------------------------------- title
 text(W / 2, 12, "Actuarial Data Platform: IFRS 17 & Solvency II", "title")
 
 # ------------------------------------------------- cross-cutting services
-panel(215, 46, 1185, 106)
+panel(275, 46, 1245, 106)
 for i, (ic, name, desc) in enumerate([
     ("iam", "AWS IAM", "Least-privilege roles"),
     ("kms", "AWS KMS", "One CMK encrypts all"),
@@ -203,7 +204,7 @@ for i, (ic, name, desc) in enumerate([
     ("sns", "Amazon SNS", "Failure and success alerts"),
     ("cloudwatch", "Amazon CloudWatch", "Logs and metrics"),
 ]):
-    x = 240 + i * 192
+    x = 300 + i * 192
     icon(ic, x + 4, 76, size=38)
     text(x + 30, 64, name, "bold", anchor="la")
     text(x + 30, 80, desc, "small", anchor="la")
@@ -214,8 +215,8 @@ panel(10, TOP, 225, BOT, "Data Sources")
 panel(240, TOP, 375, BOT, "Bronze Layer\n(raw data)", BRONZE)
 panel(390, TOP, 650, BOT, "Silver Layer\n(cleansed Parquet)", SILVER)
 panel(665, TOP, 800, BOT, "Data Quality\nGate")
-panel(815, TOP, 1135, BOT, "Gold Layer\n(dbt marts)", GOLD)
-panel(1150, TOP, 1390, BOT, "Analytics /\nConsumption")
+panel(815, TOP, 1255, BOT, "Gold Layer\n(Kimball star schema, dbt)", GOLD)
+panel(1270, TOP, 1510, BOT, "Analytics /\nConsumption")
 
 # Data sources
 cylinder(55, 205, "Synthetic\npolicy, claims\n& finance")
@@ -263,40 +264,53 @@ text(732, 405, "If checks fail:\nGold is not\nrefreshed", "small", anchor="mm", 
 icon("dbt", 870, 215, size=40)
 icon("codebuild", 870, 300, "AWS CodeBuild\n(dbt build\n+ tests)")
 arrow(758, 235, 790, 235, 790, 300, 844, 300)
-marts = ["fct_profit_before_tax", "fct_ifrs17_csm_rollforward", "fct_actual_vs_expected",
-         "fct_solvency_position", "fct_solvency_ratio_drivers"]
-ty = [200, 248, 296, 344, 392]
-for t, y in zip(marts, ty):
-    box(1025, y, 176, 34, t)
-arrow(896, 300, 917, 300, head=False)
-arrow(917, ty[0], 917, ty[-1], head=False)
-for y in ty:
-    arrow(917, y, 935, y)
+facts = ["fct_profit_before_tax", "fct_ifrs17_csm_rollforward", "fct_ifrs17_insurance_svc_result",
+         "fct_actual_vs_expected", "fct_solvency_position", "fct_solvency_ratio_drivers",
+         "fct_own_funds_movement", "fct_scr_breakdown", "fct_premium_transactions",
+         "fct_claim_payments"]
+dims = ["dim_date", "dim_quarter", "dim_entity", "dim_product", "dim_group_of_contracts",
+        "dim_policy", "dim_claim", "dim_scr_module", "dim_solvency_driver"]
+FX, DX = 1010, 1183            # fact and dimension column centres
+fy = [192 + i * 24 for i in range(len(facts))]
+dy = [192 + i * 24 for i in range(len(dims))]
+text(FX, 170, "Facts (measures)", "bold", anchor="mm")
+text(DX, 170, "Dimensions", "bold", anchor="mm")
+for t, y in zip(facts, fy):
+    box(FX, y, 166, 20, t, font="small")
+for t, y in zip(dims, dy):
+    box(DX, y, 132, 20, t, colours=DIM, font="small")
+# CodeBuild builds the facts
+arrow(896, 300, 912, 300, head=False)
+arrow(912, fy[0], 912, fy[-1], head=False)
+for y in (fy[0], fy[len(fy) // 2], fy[-1]):
+    arrow(912, y, 925, y)
+# facts join their dimensions on surrogate keys (two-way arrow between the columns)
+arrow(1095, 300, 1115, 300)
+arrow(1115, 300, 1095, 300)
+text(DX, 418, "facts join dimensions\non surrogate keys (*_key)", "small", anchor="ma")
 icon("s3", 975, 525, "Amazon S3\n(Gold)")
 icon("catalog", 1080, 525, "AWS Glue\nData Catalog")
-arrow(975, 409, 975, 499, label="Parquet", at=(1007, 452))
+arrow(975, fy[-1] + 12, 975, 499, label="Parquet", at=(1007, 468))
 arrow(1001, 525, 1054, 525, label="register", at=(1027, 512))
 
-# Analytics
-icon("athena", 1200, 296, "Amazon\nAthena")
-for y in ty:
-    arrow(1113, y, 1140, y, head=False)
-arrow(1140, ty[0], 1140, ty[-1], head=False)
-arrow(1140, 296, 1174, 296)
-arrow(1226, 296, 1262, 296, head=False)
-arrow(1262, 205, 1262, 505, head=False)
-icon("quicksight", 1330, 205, "Amazon\nQuickSight", size=44)
-icon("eks", 1314, 340, size=40)
-icon("react", 1352, 340, size=30)
-text(1330, 364, "Amazon EKS\n(React dashboard)")
-agent(1330, 480, "Data agent\n(Claude)")
-arrow(1262, 205, 1305, 205)
-arrow(1262, 340, 1291, 340)
-arrow(1262, 480, 1305, 480)
+# Analytics (queries the star schema through Athena)
+icon("athena", 1320, 296, "Amazon\nAthena")
+arrow(1249, dy[0], 1262, dy[0], 1262, dy[-1], 1249, dy[-1], head=False)
+arrow(1262, 296, 1294, 296)
+arrow(1346, 296, 1382, 296, head=False)
+arrow(1382, 205, 1382, 505, head=False)
+icon("quicksight", 1450, 205, "Amazon\nQuickSight", size=44)
+icon("eks", 1434, 340, size=40)
+icon("react", 1472, 340, size=30)
+text(1450, 364, "Amazon EKS\n(React dashboard)")
+agent(1450, 480, "Data agent\n(Claude)")
+arrow(1382, 205, 1425, 205)
+arrow(1382, 340, 1411, 340)
+arrow(1382, 480, 1425, 480)
 
 # --------------------------------------------- Step Functions orchestration
-d.rounded_rectangle(s(240, 630, 1390, 715), radius=6 * S, fill=(225, 225, 225))
-dashed(240, 630, 1390, 715, (110, 110, 110))
+d.rounded_rectangle(s(240, 630, 1510, 715), radius=6 * S, fill=(225, 225, 225))
+dashed(240, 630, 1510, 715, (110, 110, 110))
 icon("sfn", 165, 665, "AWS Step Functions", size=44)
 arrow(117, 596, 117, 665, 141, 665)
 steps = [
@@ -307,7 +321,7 @@ steps = [
     ("dbt Gold", "build + tests", ((255, 236, 179), GOLD[1])),
     ("SNS success", "notification", ((250, 220, 210), (190, 100, 80))),
 ]
-xs = [318 + i * 200 for i in range(len(steps))]
+xs = [330 + i * 220 for i in range(len(steps))]
 for x, (t, sub, col) in zip(xs, steps):
     box(x, 672, 140, 42, t, sub, col)
 arrow(189, 665, 215, 665, 215, 672, 248, 672)

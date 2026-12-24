@@ -3,31 +3,198 @@
 version: 2
 
 models:
+  # ---------------------------------------------------------------------------
+  # STAR SCHEMA (Kimball). Dimensions describe the who / what / when; facts hold
+  # the measures at a declared grain. Every dimension has a surrogate key
+  # (*_key: a hash of the business key; date_key and quarter_key are integer
+  # smart keys such as 20261217 and 20263), and every fact carries the keys of
+  # the dimensions it can be sliced by. Business codes (entity_code, ...) are
+  # kept on the facts as well, so existing queries keep working.
+  # ---------------------------------------------------------------------------
   - name: dim_entity
-    description: Legal entities (Solvency II undertakings). local_currency is the currency every non-_gbp amount is in.
+    description: Conformed dimension. Legal entities (Solvency II undertakings). local_currency is the currency every non-_gbp amount is in.
     columns:
+      - name: entity_key
+        tests: [unique, not_null]
       - name: entity_code
         tests: [unique, not_null]
 
   - name: dim_product
-    description: Products and their IFRS 17 measurement model (GMM, VFA or PAA).
+    description: Conformed dimension. Products and their IFRS 17 measurement model (GMM, VFA or PAA).
     columns:
+      - name: product_key
+        tests: [unique, not_null]
       - name: product_code
         tests: [unique, not_null]
 
   - name: dim_group_of_contracts
     description: >
-      IFRS 17 groups of contracts (unit of account): entity x product x annual cohort x
-      profitability group. Onerous groups carry a loss component instead of a CSM.
+      Conformed dimension. IFRS 17 groups of contracts (unit of account): entity x product
+      x annual cohort x profitability group. Onerous groups carry a loss component instead
+      of a CSM.
     columns:
+      - name: group_of_contracts_key
+        tests: [unique, not_null]
       - name: group_of_contracts_id
         tests: [unique, not_null]
 
   - name: dim_quarter
-    description: Reporting quarters with valuation results (quarter_end_date is the valuation date).
+    description: >
+      Conformed dimension. Every calendar quarter covered by dim_date; quarter_key 20263 =
+      2026Q3. has_valuation_results is true for the quarters the valuation engine has
+      reported on (valuation_date set): filter on it to list reporting quarters.
     columns:
+      - name: quarter_key
+        tests: [unique, not_null]
       - name: reporting_quarter
         tests: [unique, not_null]
+
+  - name: dim_date
+    description: >
+      Conformed dimension. One row per calendar day, from the earliest policy inception to
+      the end of next year. date_key 20261217 = 2026-12-17. Join facts on date_key to slice
+      by month, weekday, month end or quarter end.
+    columns:
+      - name: date_key
+        tests: [unique, not_null]
+      - name: full_date
+        tests: [unique, not_null]
+
+  - name: dim_policy
+    description: >
+      Policies and policyholders at their latest state (slowly changing dimension type 1:
+      a status change overwrites the old value). One row per policy. age_band groups
+      policyholder_age. annual_premium and sum_assured are descriptive contract terms;
+      premium cash flows are in fct_premium_transactions.
+    columns:
+      - name: policy_key
+        tests: [unique, not_null]
+      - name: policy_id
+        tests: [unique, not_null]
+
+  - name: dim_claim
+    description: >
+      Claims at their latest state (SCD type 1). One row per claim. reporting_delay_days =
+      days from loss to report. Payment amounts are in fct_claim_payments.
+    columns:
+      - name: claim_key
+        tests: [unique, not_null]
+      - name: claim_id
+        tests: [unique, not_null]
+
+  - name: dim_scr_module
+    description: >
+      Solvency II standard formula SCR modules and sub-modules. module_group puts all
+      diversification rows together; is_gross_risk_charge marks undiversified risk charges.
+    columns:
+      - name: scr_module_key
+        tests: [unique, not_null]
+
+  - name: dim_solvency_driver
+    description: >
+      Drivers of own-funds and solvency-ratio movements, with a plain-English description.
+      driver_group is OWN_FUNDS or SCR.
+    columns:
+      - name: driver_key
+        tests: [unique, not_null]
+      - name: driver
+        tests: [unique, not_null]
+
+  - name: fct_premium_transactions
+    description: >
+      Atomic fact, grain: one premium transaction. transaction_type WRITTEN is premium
+      billed; COLLECTED and REVERSAL are cash (is_cash). Premiums received are NOT IFRS 17
+      revenue; use fct_ifrs17_insurance_service_result for revenue. amount is local
+      currency; amount_gbp uses the quarter's AVERAGE rate. transaction_id is a
+      degenerate dimension.
+    columns:
+      - name: transaction_id
+        tests: [unique, not_null]
+      - name: date_key
+        description: Foreign key to dim_date.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_date'), field: date_key}
+      - name: quarter_key
+        description: Foreign key to dim_quarter.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_quarter'), field: quarter_key}
+      - name: policy_key
+        description: Foreign key to dim_policy.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_policy'), field: policy_key}
+      - name: entity_key
+        description: Foreign key to dim_entity.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_entity'), field: entity_key}
+      - name: product_key
+        description: Foreign key to dim_product.
+        tests:
+          - relationships:
+              arguments: {to: ref('dim_product'), field: product_key}
+      - name: group_of_contracts_key
+        description: Foreign key to dim_group_of_contracts.
+        tests:
+          - relationships:
+              arguments: {to: ref('dim_group_of_contracts'), field: group_of_contracts_key}
+              config: {severity: warn}
+
+  - name: fct_claim_payments
+    description: >
+      Atomic fact, grain: one claim payment. SURRENDER payments are investment components
+      and EXPENSE payments are fees: only rows with is_insurance_claim = true are IFRS 17
+      insurance claims. amount is local currency; amount_gbp uses the quarter's AVERAGE
+      rate. payment_id is a degenerate dimension.
+    columns:
+      - name: payment_id
+        tests: [unique, not_null]
+      - name: date_key
+        description: Foreign key to dim_date.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_date'), field: date_key}
+      - name: quarter_key
+        description: Foreign key to dim_quarter.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_quarter'), field: quarter_key}
+      - name: claim_key
+        description: Foreign key to dim_claim.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_claim'), field: claim_key}
+      - name: policy_key
+        description: Foreign key to dim_policy.
+        tests:
+          - relationships:
+              arguments: {to: ref('dim_policy'), field: policy_key}
+      - name: entity_key
+        description: Foreign key to dim_entity.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_entity'), field: entity_key}
+      - name: product_key
+        description: Foreign key to dim_product.
+        tests:
+          - relationships:
+              arguments: {to: ref('dim_product'), field: product_key}
+      - name: group_of_contracts_key
+        description: Foreign key to dim_group_of_contracts.
+        tests:
+          - relationships:
+              arguments: {to: ref('dim_group_of_contracts'), field: group_of_contracts_key}
+              config: {severity: warn}
 
   - name: fct_ifrs17_csm_rollforward
     description: >
@@ -39,6 +206,30 @@ models:
       FX rate because these are balance-sheet amounts. To total across entities, sum
       the _gbp columns, never the local ones.
     columns:
+      - name: quarter_key
+        description: Foreign key to dim_quarter.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_quarter'), field: quarter_key}
+      - name: entity_key
+        description: Foreign key to dim_entity.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_entity'), field: entity_key}
+      - name: product_key
+        description: Foreign key to dim_product.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_product'), field: product_key}
+      - name: group_of_contracts_key
+        description: Foreign key to dim_group_of_contracts.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_group_of_contracts'), field: group_of_contracts_key}
       - name: group_of_contracts_id
         tests: [not_null]
       - name: reporting_quarter
@@ -63,6 +254,30 @@ models:
       expenses + onerous losses. Premiums received are NOT revenue under IFRS 17.
       *_gbp columns use the quarter's AVERAGE FX rate (P&L amounts).
     columns:
+      - name: quarter_key
+        description: Foreign key to dim_quarter.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_quarter'), field: quarter_key}
+      - name: entity_key
+        description: Foreign key to dim_entity.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_entity'), field: entity_key}
+      - name: product_key
+        description: Foreign key to dim_product.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_product'), field: product_key}
+      - name: group_of_contracts_key
+        description: Foreign key to dim_group_of_contracts.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_group_of_contracts'), field: group_of_contracts_key}
       - name: insurance_revenue
       - name: insurance_service_expenses
       - name: insurance_service_result
@@ -79,6 +294,31 @@ models:
       actual - expected: positive claims or expense variances are adverse (lower profit),
       positive premium variances are favourable. claims_ae_ratio = actual / expected
       claims. GBP at AVERAGE rate.
+    columns:
+      - name: quarter_key
+        description: Foreign key to dim_quarter.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_quarter'), field: quarter_key}
+      - name: entity_key
+        description: Foreign key to dim_entity.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_entity'), field: entity_key}
+      - name: product_key
+        description: Foreign key to dim_product.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_product'), field: product_key}
+      - name: group_of_contracts_key
+        description: Foreign key to dim_group_of_contracts.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_group_of_contracts'), field: group_of_contracts_key}
     tests:
       - unique_combination: *goc_quarter
 
@@ -90,6 +330,18 @@ models:
       - non-attributable expenses (OVERHEAD) = profit_before_tax. Use
       profit_before_tax_gbp to compare or total entities (AVERAGE FX rate).
     columns:
+      - name: quarter_key
+        description: Foreign key to dim_quarter.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_quarter'), field: quarter_key}
+      - name: entity_key
+        description: Foreign key to dim_entity.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_entity'), field: entity_key}
       - name: profit_before_tax
         description: Local currency.
       - name: profit_before_tax_gbp
@@ -108,6 +360,18 @@ models:
       absolute floor). Ratios are fractions (1.75 = 175%). Group totals must be computed
       from the _gbp columns (CLOSING FX rate); never average entity ratios.
     columns:
+      - name: quarter_key
+        description: Foreign key to dim_quarter.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_quarter'), field: quarter_key}
+      - name: entity_key
+        description: Foreign key to dim_entity.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_entity'), field: entity_key}
       - name: solvency_ratio
         tests: [not_null]
       - name: scr
@@ -121,6 +385,26 @@ models:
       (INTRA_MODULE_DIVERSIFICATION, BSCR_DIVERSIFICATION) and loss-absorbing
       ADJUSTMENTS are negative; summing every row of an entity-quarter gives the SCR.
       is_gross_risk_charge marks the undiversified risk charges.
+    columns:
+      - name: quarter_key
+        description: Foreign key to dim_quarter.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_quarter'), field: quarter_key}
+      - name: entity_key
+        description: Foreign key to dim_entity.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_entity'), field: entity_key}
+      - name: scr_module_key
+        description: Foreign key to dim_scr_module.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_scr_module'), field: scr_module_key}
+
 
   - name: fct_own_funds_movement
     description: >
@@ -128,6 +412,26 @@ models:
       (operating capital generation, new business strain, economic variance,
       assumption and model changes, capital issuance, dividends, tax and other).
       opening_own_funds + sum(amount) = closing_own_funds.
+    columns:
+      - name: quarter_key
+        description: Foreign key to dim_quarter.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_quarter'), field: quarter_key}
+      - name: entity_key
+        description: Foreign key to dim_entity.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_entity'), field: entity_key}
+      - name: driver_key
+        description: Foreign key to dim_solvency_driver.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_solvency_driver'), field: driver_key}
+
 
   - name: fct_solvency_ratio_drivers
     description: >
@@ -136,3 +440,22 @@ models:
       amount / closing SCR; TIERING_LIMITS is the effect of the eligibility limits;
       SCR_CHANGE is the effect of the change in SCR. The impacts of one entity-quarter
       sum to closing_solvency_ratio - opening_solvency_ratio.
+    columns:
+      - name: quarter_key
+        description: Foreign key to dim_quarter.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_quarter'), field: quarter_key}
+      - name: entity_key
+        description: Foreign key to dim_entity.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_entity'), field: entity_key}
+      - name: driver_key
+        description: Foreign key to dim_solvency_driver.
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_solvency_driver'), field: driver_key}

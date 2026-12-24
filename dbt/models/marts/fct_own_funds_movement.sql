@@ -22,6 +22,9 @@ positions as (
     from {{ ref('fct_solvency_position') }}
 )
 select
+    {{ quarter_key('d.reporting_quarter') }}  as quarter_key,
+    {{ surrogate_key(['d.entity_code']) }}  as entity_key,
+    {{ surrogate_key(['d.driver']) }}  as driver_key,
     d.*,
     p.opening_own_funds,
     p.closing_own_funds

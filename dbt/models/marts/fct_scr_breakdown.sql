@@ -2,6 +2,9 @@
 -- Diversification and loss-absorbing adjustments are negative rows, so the sum
 -- over all rows of an entity and quarter is the SCR.
 select
+    {{ quarter_key('s.reporting_quarter') }}  as quarter_key,
+    {{ surrogate_key(['s.entity_code']) }}  as entity_key,
+    {{ surrogate_key(['s.module', 's.sub_module']) }}  as scr_module_key,
     s.reporting_quarter,
     s.valuation_date,
     s.entity_code,

@@ -50,6 +50,9 @@ impacts as (
     where opening_scr is not null
 )
 select
+    {{ quarter_key('i.reporting_quarter') }}  as quarter_key,
+    {{ surrogate_key(['i.entity_code']) }}  as entity_key,
+    {{ surrogate_key(['i.driver']) }}  as driver_key,
     i.*,
     p.opening_solvency_ratio,
     p.solvency_ratio                    as closing_solvency_ratio

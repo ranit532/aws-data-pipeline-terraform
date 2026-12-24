@@ -34,6 +34,10 @@ with joined as (
        and fx.reporting_quarter = m.reporting_quarter
 )
 select
+    {{ quarter_key('reporting_quarter') }}  as quarter_key,
+    {{ surrogate_key(['entity_code']) }}  as entity_key,
+    {{ surrogate_key(['product_code']) }}  as product_key,
+    {{ surrogate_key(['group_of_contracts_id']) }}  as group_of_contracts_key,
     *,
     actual_premiums - expected_premiums                                 as premium_variance,
     actual_claims - expected_claims                                     as claims_variance,

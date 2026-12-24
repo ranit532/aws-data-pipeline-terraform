@@ -105,7 +105,7 @@ def health():
 def meta():
     entities = query("SELECT entity_code, entity_name, local_currency, country FROM {gold}.dim_entity ORDER BY entity_code")
     quarters = [r["reporting_quarter"] for r in
-                query("SELECT reporting_quarter FROM {gold}.dim_quarter ORDER BY reporting_quarter")]
+                query("SELECT reporting_quarter FROM {gold}.dim_quarter WHERE has_valuation_results ORDER BY reporting_quarter")]
     return {"entities": entities, "quarters": quarters, "latest_quarter": quarters[-1] if quarters else None,
             "agent_enabled": bool(SECRET_ID)}
 

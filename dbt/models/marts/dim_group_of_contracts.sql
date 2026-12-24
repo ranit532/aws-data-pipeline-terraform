@@ -6,6 +6,7 @@ with latest as (
     from {{ ref('stg_ifrs17_measurement') }}
 )
 select
+    {{ surrogate_key(['group_of_contracts_id']) }}  as group_of_contracts_key,
     group_of_contracts_id,
     portfolio_id,
     entity_code,

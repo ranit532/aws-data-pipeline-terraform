@@ -52,6 +52,8 @@ pnl as (
         on fx.currency = f.currency and fx.reporting_quarter = f.reporting_quarter
 )
 select
+    {{ quarter_key('reporting_quarter') }}  as quarter_key,
+    {{ surrogate_key(['entity_code']) }}  as entity_key,
     *,
     investment_income - insurance_finance_expense                   as net_investment_result,
     insurance_service_result + net_reinsurance_result + investment_income

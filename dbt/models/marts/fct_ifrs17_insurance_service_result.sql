@@ -46,6 +46,10 @@ with base as (
        and fx.reporting_quarter = m.reporting_quarter
 )
 select
+    {{ quarter_key('reporting_quarter') }}  as quarter_key,
+    {{ surrogate_key(['entity_code']) }}  as entity_key,
+    {{ surrogate_key(['product_code']) }}  as product_key,
+    {{ surrogate_key(['group_of_contracts_id']) }}  as group_of_contracts_key,
     *,
     actual_claims + change_in_lic + attributable_expenses + onerous_contract_losses
                                                                      as insurance_service_expenses,

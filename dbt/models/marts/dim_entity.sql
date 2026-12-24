@@ -1,4 +1,6 @@
+-- Conformed dimension: legal entities (Solvency II undertakings).
 select
+    {{ surrogate_key(['entity_code']) }}    as entity_key,
     entity_code,
     entity_name,
     country,

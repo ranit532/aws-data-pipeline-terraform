@@ -2,6 +2,10 @@
 -- component per group of contracts and quarter. Balance-sheet amounts, so GBP uses
 -- the quarter's CLOSING rate.
 select
+    {{ quarter_key('m.reporting_quarter') }}  as quarter_key,
+    {{ surrogate_key(['m.entity_code']) }}  as entity_key,
+    {{ surrogate_key(['m.product_code']) }}  as product_key,
+    {{ surrogate_key(['m.group_of_contracts_id']) }}  as group_of_contracts_key,
     m.reporting_quarter,
     m.valuation_date,
     m.entity_code,

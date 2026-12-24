@@ -51,6 +51,8 @@ final as (
     from eligible e
 )
 select
+    {{ quarter_key('f.reporting_quarter') }}  as quarter_key,
+    {{ surrogate_key(['f.entity_code']) }}  as entity_key,
     f.reporting_quarter,
     f.valuation_date,
     f.entity_code,
